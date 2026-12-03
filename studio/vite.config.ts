@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { sites } from "@openai/sites-vite-plugin";
 import vinext from "vinext";
 import { defineConfig } from "vite";
@@ -10,6 +11,9 @@ const { d1, r2 } = hostingConfig;
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
+
+// Vercel builds (VERCEL=1) deploy through Nitro's Node functions instead of the Cloudflare Worker target.
+const isVercel = process.env.VERCEL === "1" || process.env.TH_NITRO === "1";
 
 const localBindingConfig = {
   main: "./worker/index.ts",
@@ -34,6 +38,15 @@ const localBindingConfig = {
 };
 
 export default defineConfig(async () => {
+  if (isVercel) {
+    const { nitro } = await import("nitro/vite");
+    return {
+      // Nitro drops the "style" resolve condition, so point the bare Tailwind CSS import at its stylesheet.
+      resolve: { alias: [{ find: /^tailwindcss$/, replacement: fileURLToPath(new URL("./node_modules/tailwindcss/index.css", import.meta.url)) }] },
+      plugins: [vinext(), nitro({ preset: "vercel" })],
+    };
+  }
+
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
   // settings; application environment belongs in ignored `.env*` files.
   process.env.WRANGLER_WRITE_LOGS ??= "false";
