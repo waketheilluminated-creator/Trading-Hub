@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "lib/pine/**",
     "next-env.d.ts",
+    "ios/**",
+    "native-shell/**",
   ]),
   eslint.configs.recommended,
   ...tseslint.configs.recommended,

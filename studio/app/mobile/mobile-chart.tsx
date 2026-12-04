@@ -33,6 +33,8 @@ import {
 } from "@/lib/mobile/key-level-lines.ts";
 import { MobileKeyLevelPrimitive } from "@/lib/mobile/key-level-primitive.ts";
 import { createMobileAlertSound, type MobileAlertSound } from "@/lib/mobile-alert-sound.ts";
+import { deliverNativeAlert, isNativeShell, requestNativeNotifications, type NativeAlertCooldown } from "@/lib/native-alerts.ts";
+import { configureNativeShell, loadNativeAlertPlatform } from "@/lib/native-runtime.ts";
 import {
   applyTap,
   historyCommit,
@@ -275,6 +277,7 @@ export function MobileChart() {
   const levelRef = useRef<MobileKeyLevelPrimitive | null>(null);
   const boxesRef = useRef<MobileLiqBox[]>([]);
   const cooldownRef = useRef<Record<string, number>>({});
+  const nativeCooldownRef = useRef<NativeAlertCooldown>({});
   const soundRef = useRef<MobileAlertSound | null>(null);
   const postedRef = useRef(new Set<string>());
   const readyRef = useRef(false);
@@ -425,6 +428,10 @@ export function MobileChart() {
     });
   }
 
+  useEffect(() => {
+    void configureNativeShell();
+  }, []);
+
   function commitDrawings(next: MobileDrawing[]) {
     drawingsRef.current = next;
     setDrawings(next);
@@ -448,14 +455,34 @@ export function MobileChart() {
     setToast(message);
     if (tabRef.current !== "alerts") setUnread((count) => Math.min(99, count + 1));
     const sound = soundRef.current;
-    if (gate.sound && soundOnRef.current && sound?.unlocked) void sound.play();
     const title = "Trading Hub";
-    try {
-      const registration = await navigator.serviceWorker?.getRegistration();
-      if (gate.notify && notifyOnRef.current && registration && typeof Notification !== "undefined" && Notification.permission === "granted") {
-        await registration.showNotification(title, { body: message, silent: false });
-      }
-    } catch { /* notification unavailable until the PWA is installed */ }
+    if (isNativeShell()) {
+      const nativeNow = Date.now();
+      void loadNativeAlertPlatform()
+        .then(async (platform) => {
+          if (!platform) return;
+          const outcome = await deliverNativeAlert({
+            id: event.id,
+            title,
+            body: message,
+            notify: Boolean(gate.notify && notifyOnRef.current),
+            sound: Boolean(gate.sound && soundOnRef.current),
+            platform,
+            cooldown: nativeCooldownRef.current,
+            now: nativeNow,
+          });
+          nativeCooldownRef.current = outcome.cooldown;
+        })
+        .catch(() => { /* native alert is best-effort; the toast is already visible */ });
+    } else {
+      if (gate.sound && soundOnRef.current && sound?.unlocked) void sound.play();
+      try {
+        const registration = await navigator.serviceWorker?.getRegistration();
+        if (gate.notify && notifyOnRef.current && registration && typeof Notification !== "undefined" && Notification.permission === "granted") {
+          await registration.showNotification(title, { body: message, silent: false });
+        }
+      } catch { /* notification unavailable until the PWA is installed */ }
+    }
     const kind = notifyKind(event.target);
     const ranged = kind === "liq-support" || kind === "liq-resistance" || kind === "rectangle";
     const payload = { symbol: alertSymbol, kind, price: event.price, lo: ranged ? event.lo : null, hi: ranged ? event.hi : null };
@@ -517,6 +544,19 @@ export function MobileChart() {
       notifyOnRef.current = false;
       setNotifyOn(false);
       return;
+    }
+    if (isNativeShell()) {
+      const platform = await loadNativeAlertPlatform();
+      if (platform) {
+        const permission = await requestNativeNotifications(platform);
+        if (permission !== "granted") {
+          setToast("Notifications blocked");
+          return;
+        }
+        notifyOnRef.current = true;
+        setNotifyOn(true);
+        return;
+      }
     }
     try {
       if (typeof Notification === "undefined") {
