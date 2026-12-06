@@ -177,6 +177,15 @@ test("alert copy and badge stacking", () => {
   assert.ok(defaultTouchTolerance(0.00012) < 0.00012);
 });
 
+test("badge stacking sorts by Y and keeps the original order", () => {
+  // Supports are passed before resistances, so Y is not ascending. Height 520 → max 492.
+  const wanted = [476, 271, 140, 114];
+  const placed = stackBadgeYs(wanted, 18, 12, 492);
+  assert.notDeepEqual(placed, [476, 492, 492, 492]);
+  assert.deepEqual(placed, [476, 271, 140, 114]);
+  assert.deepEqual(stackBadgeYs([100, 10, 18], 16, 0, 200), [100, 10, 26]);
+});
+
 test("30m is a first-class chart interval for the mobile timeframe picker", () => {
   assert.equal(parseChartInterval("30m"), "30");
   assert.equal(parseChartInterval("30"), "30");

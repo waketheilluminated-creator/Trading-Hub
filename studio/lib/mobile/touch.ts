@@ -278,15 +278,22 @@ export function selectMobileLiqBoxes(zones: readonly ZoneLike[], bands: readonly
   return mergeAdjacentExtreme([...fromZones, ...fromBands]);
 }
 
-/** Push badge anchors apart so price-axis labels do not stack on the same pixel. */
+/** Push badge anchors apart so price-axis labels do not stack on the same pixel. Input order is preserved; Y is sorted before stacking. */
 export function stackBadgeYs(ys: readonly number[], gap: number, min: number, max: number): number[] {
-  const out: number[] = [];
+  const step = finite(gap) && gap > 0 ? gap : 0;
+  const order = ys.map((y, index) => ({ index, y }));
+  order.sort((a, b) => {
+    const ay = finite(a.y) ? a.y : Number.POSITIVE_INFINITY;
+    const by = finite(b.y) ? b.y : Number.POSITIVE_INFINITY;
+    return ay - by || a.index - b.index;
+  });
+  const placed = new Array<number>(ys.length);
   let cursor = min;
-  for (const y of ys) {
-    const desired = finite(y) ? y : cursor;
-    const placed = Math.min(max, Math.max(desired, cursor, min));
-    out.push(placed);
-    cursor = placed + (finite(gap) && gap > 0 ? gap : 0);
+  for (const item of order) {
+    const desired = finite(item.y) ? item.y : cursor;
+    const y = Math.min(max, Math.max(desired, cursor, min));
+    placed[item.index] = y;
+    cursor = y + step;
   }
-  return out;
+  return placed;
 }

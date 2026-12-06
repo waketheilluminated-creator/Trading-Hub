@@ -4,6 +4,33 @@ import type { ThemeName } from "../theme.ts";
 export const MOBILE_THEME_DARK = "#131722";
 export const MOBILE_THEME_LIGHT = "#f5f7fa";
 
+/**
+ * Width descriptor for the single viewport meta.
+ * vinext 1.0.0-beta.2 ViewportHead drops `viewportFit`, so cover is inlined here.
+ */
+export function mobileViewportWidth(): string {
+  return "device-width, viewport-fit=cover";
+}
+
+/** Absent or unreadable storage stays collapsed. Only an explicit "1" opens the drawing toolbar. */
+export const MOBILE_TOOLBAR_STORAGE_KEY = "th-mobile-toolbar";
+
+export function readMobileToolbarOpen(storage: { getItem(key: string): string | null } | null | undefined): boolean {
+  try {
+    return storage?.getItem(MOBILE_TOOLBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeMobileToolbarOpen(storage: { setItem(key: string, value: string): void } | null | undefined, open: boolean): void {
+  try {
+    storage?.setItem(MOBILE_TOOLBAR_STORAGE_KEY, open ? "1" : "0");
+  } catch {
+    /* private mode or a denied storage has no toolbar preference */
+  }
+}
+
 /** System dark stays dark. Only an explicit light preference selects the light theme. */
 export function mobileThemeFromScheme(prefersLight: boolean): ThemeName {
   return prefersLight ? "light" : "dark";

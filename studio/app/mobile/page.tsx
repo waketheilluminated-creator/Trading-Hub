@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { MOBILE_THEME_BOOTSTRAP, MOBILE_THEME_DARK, MOBILE_THEME_LIGHT } from "@/lib/mobile/chrome.ts";
+import { MOBILE_THEME_BOOTSTRAP, MOBILE_THEME_DARK, MOBILE_THEME_LIGHT, mobileViewportWidth } from "@/lib/mobile/chrome.ts";
 import "./mobile.css";
 import { MobileChart } from "./mobile-chart";
 
@@ -16,9 +16,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  width: "device-width",
+  width: mobileViewportWidth(),
   initialScale: 1,
-  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: MOBILE_THEME_LIGHT },
     { media: "(prefers-color-scheme: dark)", color: MOBILE_THEME_DARK },
