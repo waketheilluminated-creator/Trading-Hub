@@ -51,7 +51,7 @@ export type LiqCluster = {
   hi: number;
 };
 
-export type WallVenue = "binance" | "okx" | "coinbase" | "bitfinex" | "hyperliquid";
+export type WallVenue = "binance" | "okx" | "coinbase" | "bitfinex" | "hyperliquid" | "kraken" | "gate" | "bybit";
 export type WallMarket = "spot" | "futures";
 
 export type WallBook = {
@@ -105,6 +105,9 @@ const VENUE_LABEL: Record<WallVenue, string> = {
   coinbase: "Coinbase",
   bitfinex: "Bitfinex",
   hyperliquid: "Hyperliquid",
+  kraken: "Kraken",
+  gate: "Gate",
+  bybit: "Bybit",
 };
 
 const VENUES = new Set<string>(Object.keys(VENUE_LABEL));

@@ -1,0 +1,7 @@
+{
+  "name": "BTC_USDT",
+  "quanto_multiplier": "0.0001",
+  "order_price_round": "0.1",
+  "mark_price": "44979.3",
+  "type": "direct"
+}
