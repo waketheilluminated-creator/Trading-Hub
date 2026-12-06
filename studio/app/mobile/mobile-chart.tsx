@@ -16,7 +16,9 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { KeyLevelsLadder } from "@/components/key-levels-ladder";
 import { fitChartView } from "@/lib/chart-fit.ts";
+import { KEY_LEVELS_POLL_MS, buildKeyLevelLadder, parseKeyLevelsSnapshot, type KeyLevelsSnapshot } from "@/lib/key-levels.ts";
 import { candleThemeOptions, chartPalette, chartThemeOptions } from "@/lib/chart-theme.ts";
 import { LIQ_HEATMAP_POLL_MS, loadLiqHeatmapBands, requestLiqRefresh, type LiqBand, type LiqZone } from "@/lib/liq-heatmap.ts";
 import { LiqHeatmapPrimitive } from "@/lib/liq-heatmap-primitive.ts";
@@ -258,6 +260,8 @@ export function MobileChart() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [preview, setPreview] = useState<MobileDrawing | null>(null);
   const [showLiq, setShowLiq] = useState(true);
+  const [showKeyLevels, setShowKeyLevels] = useState(false);
+  const [keyLevels, setKeyLevels] = useState<KeyLevelsSnapshot | null>(null);
   const [showDrawings, setShowDrawings] = useState(true);
   const [alertsOn] = useState(true);
   const [soundOn, setSoundOn] = useState(false);
@@ -795,6 +799,24 @@ export function MobileChart() {
   }, [showLiq, symbol]);
 
   useEffect(() => {
+    if (!showKeyLevels) return;
+    let active = true;
+    const load = () => {
+      fetch(`/api/key-levels?symbol=${encodeURIComponent(symbol)}`)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: unknown) => {
+          if (!active) return;
+          const snapshot = parseKeyLevelsSnapshot(body);
+          if (snapshot) setKeyLevels(snapshot);
+        })
+        .catch(() => {});
+    };
+    void load();
+    const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [showKeyLevels, symbol]);
+
+  useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
       const theme = mobileThemeFromScheme(mq.matches);
@@ -957,6 +979,17 @@ export function MobileChart() {
 
       <div className="m-stage">
         <div ref={hostRef} className="m-chart" data-hidden={tab === "chart" ? "false" : "true"} aria-label={`${symbol} ${interval} chart`} />
+        {showKeyLevels && tab === "chart" && keyLevels && keyLevels.symbol === symbol && (
+          <KeyLevelsLadder
+            rows={buildKeyLevelLadder({
+              markPrice: keyLevels.markPrice,
+              clusters: keyLevels.clusters,
+              maxPain: keyLevels.maxPain,
+              walls: keyLevels.walls,
+            })}
+            asOf={keyLevels.asOf}
+          />
+        )}
         {tab === "chart" && edgeTime && (
           <div className="m-time-edge" data-time-edge style={{ background: chartPalette(scheme).background, color: chartPalette(scheme).text }} aria-hidden="true">{edgeTime}</div>
         )}
@@ -1034,6 +1067,7 @@ export function MobileChart() {
         <div className="m-iconbar" role="toolbar" aria-label="Chart actions">
           <button type="button" className={`m-icon ${showDrawings ? "is-on" : ""}`} aria-label={showDrawings ? "Hide drawings" : "Show drawings"} aria-pressed={showDrawings} title="Drawings" onClick={() => setShowDrawings((value) => !value)}>✎</button>
           <button type="button" className={`m-icon ${showLiq ? "is-on" : ""} ${mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "is-empty" : ""}`} data-liq-state={mobileLiqToggleState(showLiq, boxes.length).toggle} aria-label={mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "Liquidation map on, no zones" : showLiq ? "Hide liquidation map" : "Show liquidation map"} aria-pressed={showLiq} title={liqNotice ?? "Liquidation"} data-action="liq" onClick={() => setShowLiq((value) => !value)}>▣</button>
+          <button type="button" className={`m-icon ${showKeyLevels ? "is-on" : ""}`} aria-label={showKeyLevels ? "Hide key levels" : "Show key levels"} aria-pressed={showKeyLevels} title="Key levels" data-action="key-levels" onClick={() => setShowKeyLevels((value) => !value)}>▤</button>
           <button type="button" className="m-icon" aria-label="刷新清算" title="Refresh liquidation" disabled={coolSec > 0} data-liq-refresh={coolSec > 0 ? "cooldown" : "idle"} onClick={() => void refreshZones()}>{coolSec > 0 ? coolSec : "↻"}</button>
           <button type="button" className="m-icon" aria-label="Create liquidation alert" title="Liquidation alert" onClick={armLiq}>⚑</button>
           <button type="button" className="m-icon" aria-label="Open alerts" title="Alerts" data-action="alerts" onClick={showAlerts}>🔔</button>

@@ -3,15 +3,20 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   BINANCE_LIQ_HOSTS,
+  acceptLiveMark,
   chooseLiqSource,
   computeLiveLiqSnapshot,
   createLiveLiqCache,
   liqPriceBarUrls,
   parseBinanceHourlyKlines,
   parseBinanceOiUsd,
+  parseBinancePremiumIndex,
+  parseBitgetMarkPrice,
   parseBitgetOiUsd,
+  parseBybitMarkPrice,
   parseBybitOiUsd,
   parseOkxCandles,
+  parseOkxMarkPrice,
   parseOkxOiUsd,
 } from "../lib/liq-live.ts";
 
@@ -48,7 +53,8 @@ function routes(map) {
     calls.push(href);
     const hit = map.find((entry) => href.includes(entry.match));
     if (!hit) return new Response("missing", { status: 404 });
-    const body = typeof hit.body === "string" ? hit.body : JSON.stringify(hit.body);
+    const raw = typeof hit.body === "function" ? hit.body() : hit.body;
+    const body = typeof raw === "string" ? raw : JSON.stringify(raw);
     return new Response(body, { status: hit.status, headers: { "content-type": "application/json" } });
   };
   return { fetchImpl, calls };
@@ -157,6 +163,56 @@ test("API source order: restored file, then on-demand compute, then bundled fixt
   assert.equal(chooseLiqSource({ restored: null, live, bundled }).snapshot, live);
   assert.equal(chooseLiqSource({ restored: null, live: null, bundled }).kind, "bundled");
   assert.equal(chooseLiqSource({ restored: null, live: null, bundled: null }).kind, "none");
+});
+
+test("mark price comes from the live ticker, not the last 1h bar close, and still updates while bands are cached", async () => {
+  assert.equal(parseBinancePremiumIndex({ markPrice: "44339.5", symbol: "BTCUSDT" }), 44339.5);
+  assert.equal(parseBinancePremiumIndex([{ markPrice: "1" }]), 1);
+  assert.equal(parseBinancePremiumIndex({ markPrice: "0" }), null);
+  assert.equal(parseOkxMarkPrice({ code: "0", data: [{ markPx: "44339.2" }] }), 44339.2);
+  assert.equal(parseOkxMarkPrice({ code: "51001", data: [] }), null);
+  assert.equal(parseBybitMarkPrice({ result: { list: [{ markPrice: "43961" }] } }), 43961);
+  assert.equal(parseBitgetMarkPrice({ code: "00000", data: [{ markPrice: "44010" }] }), 44010);
+  assert.equal(acceptLiveMark(44339, 44132), 44339);
+  assert.equal(acceptLiveMark(1000, 44132), 44132, "a ticker more than 15% from the bar is rejected");
+  assert.equal(acceptLiveMark(null, 44132), 44132);
+
+  const flat = hourlyKlines(90, 44132).map((row) => {
+    row[1] = "44132";
+    row[2] = "44140";
+    row[3] = "44120";
+    row[4] = "44132";
+    return row;
+  });
+  let mark = "44339";
+  const { fetchImpl, calls } = routes([
+    { match: "https://fapi.binance.com/fapi/v1/premiumIndex", status: 451, body: "restricted location" },
+    { match: "https://www.binance.com/fapi/v1/premiumIndex", status: 200, body: () => ({ markPrice: mark }) },
+    { match: "https://fapi.binance.com/fapi/v1/klines", status: 451, body: "restricted location" },
+    { match: "https://www.binance.com/fapi/v1/klines", status: 200, body: flat },
+    { match: "https://fapi.binance.com/futures/data/openInterestHist", status: 451, body: "restricted location" },
+    { match: "https://www.binance.com/futures/data/openInterestHist", status: 200, body: [{ sumOpenInterestValue: "6000000000", timestamp: NOW - 60_000 }] },
+    { match: "https://www.okx.com/api/v5/public/open-interest", status: 200, body: { code: "0", data: [{ oiUsd: "2000000000" }] } },
+    { match: "https://api.bitget.com/api/v2/mix/market/open-interest", status: 200, body: { code: "00000", data: { openInterestList: [{ size: "1" }] } } },
+    { match: "https://api.bybit.com/v5/market/tickers", status: 403, body: "blocked" },
+  ]);
+  const cache = createLiveLiqCache();
+  const first = await computeLiveLiqSnapshot("BTCUSDT", { fetchImpl, now: () => NOW, cache });
+  assert.ok(first);
+  assert.equal(first.markPrice, 44339);
+  assert.equal(first.mid, 44339);
+  assert.notEqual(first.markPrice, 44132);
+  const bandKey = first.bands.map((band) => `${band.lo}:${band.hi}`).join("|");
+  const klineCalls = () => calls.filter((url) => url.includes("/klines")).length;
+  const klinesAfterFirst = klineCalls();
+  mark = "43961";
+  const cached = await computeLiveLiqSnapshot("BTCUSDT", { fetchImpl, now: () => NOW + 20_000, cache });
+  assert.ok(cached);
+  assert.equal(cached.markPrice, 43961);
+  assert.equal(cached.mid, 43961);
+  assert.equal(cached.bands.map((band) => `${band.lo}:${band.hi}`).join("|"), bandKey);
+  assert.equal(klineCalls(), klinesAfterFirst, "a fresh mark must not recompute bands");
+  assert.equal(calls.some((url) => url.startsWith("https://www.binance.com/fapi/v1/premiumIndex")), true);
 });
 
 test("GET /api/liq-heatmap computes on demand before the bundled fixture and keeps the deny path", () => {

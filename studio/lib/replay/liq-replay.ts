@@ -48,6 +48,11 @@ export type ReplayInput = {
   barMs?: number;
   lookbackMs?: number;
   bucketPct?: number;
+  /**
+   * Live ticker / mark price. Bar replay omits this and keeps the last included bar's close.
+   * The heatmap route passes a premium-index mark so mid is not stuck on the previous 1h close.
+   */
+  markPrice?: number;
 };
 export type ReplayLevel = { venue: string; side: "long" | "short"; price: number; usd: number; openedAt: number; openPrice: number; lev: number };
 export type ReplayResult = {
@@ -176,7 +181,9 @@ export function computeReplayLiq(raw: ReplayInput): ReplayResult {
   const bucketPct = input.bucketPct ?? REPLAY_BUCKET_PCT;
   const bars1m = input.bars.filter((b) => b.time >= input.cutoff - lookback - barMs);
   if (bars1m.length < 60) return { ok: false, error: REPLAY_OUT_OF_RANGE };
-  const mark = bars1m[bars1m.length - 1].close;
+  const barClose = bars1m[bars1m.length - 1].close;
+  const override = input.markPrice;
+  const mark = override != null && Number.isFinite(override) && override > 0 ? override : barClose;
 
   // Venue current OI at cutoff = last sample ≤ cutoff within lookback.
   const venuesUsed: string[] = [];

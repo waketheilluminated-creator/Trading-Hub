@@ -196,6 +196,19 @@ html.theme-light .sr-mini-input {
 html.theme-light .indicator-label {
     color: #2f353f
 }
+html.theme-light .key-levels {
+    background: rgba(255, 255, 255, 0.94);
+    color: #1c2430;
+    border-color: #d5dbe3
+}
+html.theme-light .key-levels header time,
+html.theme-light .key-levels-label {
+    color: #5c6775
+}
+html.theme-light .key-levels-mark {
+    color: #7a5b12;
+    border-color: #e4d3a4
+}
 html.theme-light .indicator-remove {
     color: #38414c;
     background: #e7e9ee
