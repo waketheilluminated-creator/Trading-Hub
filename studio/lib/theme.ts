@@ -44,6 +44,18 @@ export function nextTheme(current: ThemeName): ThemeName {
   return current === "light" ? "dark" : "light";
 }
 
+/**
+ * Apply a theme class for this document only. Does not write localStorage, so a mobile page that
+ * follows the system scheme cannot overwrite the desktop theme preference.
+ */
+export function applyDocumentColorScheme(theme: ThemeName): void {
+  if (typeof document === "undefined") return;
+  const light = parseTheme(theme) === "light";
+  document.documentElement.classList.toggle(THEME_LIGHT_CLASS, light);
+  document.documentElement.style.colorScheme = light ? "light" : "dark";
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(THEME_EVENT));
+}
+
 export function applyTheme(theme: ThemeName): void {
   if (typeof document === "undefined") return;
   const light = parseTheme(theme) === "light";
