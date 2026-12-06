@@ -1,0 +1,5 @@
+# liq-push is called by pg_cron with the service role key.
+# The gateway rejects a bearer it cannot verify. The function then allows only that service role key.
+
+[functions.liq-push]
+verify_jwt = true

@@ -28,7 +28,7 @@
 		<false/>
 	</dict>
 	<key>NSUserNotificationsUsageDescription</key>
-	<string>Trading Hub sends a local alert when price touches a trendline, a horizontal line, or a liquidation box.</string>
+	<string>Trading Hub sends an alert when price touches a trendline, a horizontal line, a liquidation box, or a liquidation level, including when the app is closed.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIStatusBarStyle</key>

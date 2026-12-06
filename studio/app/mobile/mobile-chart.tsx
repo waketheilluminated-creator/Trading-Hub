@@ -43,7 +43,8 @@ import {
   writeLiqClusterAlertsEnabled,
   type FiredLiqLevels,
 } from "@/lib/mobile/liq-cluster-alerts.ts";
-import { configureNativeShell, loadNativeAlertPlatform } from "@/lib/native-runtime.ts";
+import { readServerPushActive, shouldSkipLocalLiqNotification } from "@/lib/push/client.ts";
+import { configureNativeShell, disableServerPush, loadNativeAlertPlatform, registerServerPush } from "@/lib/native-runtime.ts";
 import {
   applyTap,
   historyCommit,
@@ -443,6 +444,7 @@ export function MobileChart() {
 
   useEffect(() => {
     void configureNativeShell();
+    void registerServerPush();
   }, []);
 
   function commitDrawings(next: MobileDrawing[]) {
@@ -559,7 +561,12 @@ export function MobileChart() {
     liqPrevRef.current = candlesRef.current.length ? candlesRef.current[candlesRef.current.length - 1].close : liqPrevRef.current;
     writeLiqClusterAlertsEnabled(window.localStorage, next);
     setLiqClusterAlertsOn(next);
-    if (next && isNativeShell()) {
+    if (!next) {
+      void disableServerPush();
+      return;
+    }
+    if (isNativeShell()) {
+      void registerServerPush();
       void loadNativeAlertPlatform().then((platform) => {
         if (platform) void requestNativeNotifications(platform);
       });
@@ -985,6 +992,7 @@ export function MobileChart() {
     if (outcome.fires.length === 0) return;
     liqFiredRef.current = outcome.fired;
     writeFiredLiqLevels(window.localStorage, outcome.fired);
+    if (shouldSkipLocalLiqNotification(readServerPushActive(window.localStorage))) return;
     for (const fire of outcome.fires) {
       void deliver({
         id: fire.id,

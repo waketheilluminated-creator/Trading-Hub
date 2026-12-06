@@ -1,4 +1,5 @@
 /// <reference types="@capacitor/local-notifications" />
+/// <reference types="@capacitor/push-notifications" />
 /// <reference types="@capacitor/status-bar" />
 
 import type { CapacitorConfig } from "@capacitor/cli";
@@ -30,6 +31,9 @@ const config: CapacitorConfig = {
       backgroundColor: "#131722",
     },
     LocalNotifications: {
+      presentationOptions: ["badge", "sound", "banner", "list"],
+    },
+    PushNotifications: {
       presentationOptions: ["badge", "sound", "banner", "list"],
     },
   },

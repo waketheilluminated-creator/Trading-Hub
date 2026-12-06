@@ -5,8 +5,11 @@
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { LocalNotifications } from "@capacitor/local-notifications";
+import { PushNotifications } from "@capacitor/push-notifications";
 import { StatusBar, Style } from "@capacitor/status-bar";
+import { readLiqClusterAlertsEnabled } from "./mobile/liq-cluster-alerts.ts";
 import { isNativeShell, type NativeAlertPlatform, type NativeNotifyPermission } from "./native-alerts.ts";
+import { disableStoredPush, runPushRegistration } from "./push/client.ts";
 
 const STATUS_BACKGROUND = "#131722";
 
@@ -27,6 +30,77 @@ export async function loadNativeAlertPlatform(): Promise<NativeAlertPlatform | n
       await Haptics.impact({ style: ImpactStyle.Heavy });
     },
   };
+}
+
+async function waitForPushToken(): Promise<string> {
+  let accept: (token: string) => void = () => {};
+  let rejectToken: (error: Error) => void = () => {};
+  const tokenHandle = await PushNotifications.addListener("registration", (event) => accept(event.value));
+  const errorHandle = await PushNotifications.addListener("registrationError", () => {
+    rejectToken(new Error("push registration failed"));
+  });
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("push registration timed out")), 12_000);
+      accept = (token) => {
+        clearTimeout(timer);
+        resolve(token);
+      };
+      rejectToken = (error) => {
+        clearTimeout(timer);
+        reject(error);
+      };
+      void PushNotifications.register();
+    });
+  } finally {
+    await tokenHandle.remove();
+    await errorHandle.remove();
+  }
+}
+
+/** Ask for a device token and register it. A browser, or alerts switched off, does nothing. */
+export async function registerServerPush(): Promise<void> {
+  if (!isNativeShell() || !Capacitor.isNativePlatform() || typeof window === "undefined") return;
+  if (!readLiqClusterAlertsEnabled(window.localStorage)) return;
+  await runPushRegistration({
+    native: true,
+    alertsEnabled: true,
+    storage: window.localStorage,
+    permission: async () => {
+      const current = await PushNotifications.checkPermissions();
+      if (current.receive === "granted") return "granted";
+      const next = await PushNotifications.requestPermissions();
+      return next.receive === "granted" ? "granted" : "denied";
+    },
+    token: waitForPushToken,
+    post: async (body) => {
+      const response = await fetch("/api/push/register", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.ok;
+    },
+    randomUUID: () => crypto.randomUUID(),
+  });
+}
+
+/** Disable this install on the server. The local "push active" flag stays set when the request fails. */
+export async function disableServerPush(): Promise<void> {
+  if (typeof window === "undefined") return;
+  await disableStoredPush({
+    storage: window.localStorage,
+    post: async (installId) => {
+      const response = await fetch("/api/push/unregister", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ installId }),
+      });
+      return response.ok;
+    },
+  });
 }
 
 /** Dark status-bar text treatment (Capacitor Style.Dark = light glyphs) and no status-bar overlay. */
