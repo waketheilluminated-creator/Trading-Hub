@@ -278,22 +278,67 @@ export function selectMobileLiqBoxes(zones: readonly ZoneLike[], bands: readonly
   return mergeAdjacentExtreme([...fromZones, ...fromBands]);
 }
 
-/** Push badge anchors apart so price-axis labels do not stack on the same pixel. Input order is preserved; Y is sorted before stacking. */
-export function stackBadgeYs(ys: readonly number[], gap: number, min: number, max: number): number[] {
+type BadgeSide = "support" | "resistance";
+
+type BadgeRow = { role: BadgeSide; y: number; strength?: number | null };
+
+/**
+ * At most `cap` badges per side. Finite strength ranks first (largest pool).
+ * Missing strength, and ties, keep the rows nearest `markY` (the last-price label).
+ */
+export function capMobileBadges<T extends BadgeRow>(rows: readonly T[], markY: number, cap = 3): T[] {
+  const limit = finite(cap) && cap > 0 ? Math.floor(cap) : 0;
+  const mark = finite(markY) ? markY : 0;
+  const pick = (role: BadgeSide) => {
+    const side = rows.filter((row) => row.role === role && finite(row.y));
+    const ranked = [...side].sort((a, b) => {
+      const aStrength = finite(a.strength) ? a.strength : null;
+      const bStrength = finite(b.strength) ? b.strength : null;
+      if (aStrength != null && bStrength != null && aStrength !== bStrength) return bStrength - aStrength;
+      if (aStrength != null && bStrength == null) return -1;
+      if (aStrength == null && bStrength != null) return 1;
+      return Math.abs(a.y - mark) - Math.abs(b.y - mark);
+    });
+    return ranked.slice(0, limit);
+  };
+  return [...pick("resistance"), ...pick("support")];
+}
+
+function rangesOverlap(a: number, b: number, gap: number): boolean {
+  return Math.abs(a - b) < gap;
+}
+
+/**
+ * Place badge centers near their true Y. A badge that would move more than one
+ * badge height (`gap`), or that would cover `reservedY` (the last-price label), is dropped.
+ * Surviving results stay in the input order; dropped slots are null.
+ */
+export function stackBadgeYs(ys: readonly number[], gap: number, min: number, max: number, reservedY?: number | null): Array<number | null> {
   const step = finite(gap) && gap > 0 ? gap : 0;
-  const order = ys.map((y, index) => ({ index, y }));
-  order.sort((a, b) => {
-    const ay = finite(a.y) ? a.y : Number.POSITIVE_INFINITY;
-    const by = finite(b.y) ? b.y : Number.POSITIVE_INFINITY;
-    return ay - by || a.index - b.index;
-  });
-  const placed = new Array<number>(ys.length);
-  let cursor = min;
+  const lo = finite(min) ? min : 0;
+  const hi = finite(max) ? max : lo;
+  const reserved = finite(reservedY) ? reservedY : null;
+  const order = ys.map((y, index) => ({ index, y })).filter((item) => finite(item.y));
+  order.sort((a, b) => a.y - b.y || a.index - b.index);
+  const occupied: number[] = [];
+  if (reserved != null) occupied.push(reserved);
+  const blocked = (y: number) => step > 0 && occupied.some((slot) => rangesOverlap(y, slot, step));
+  const result: Array<number | null> = ys.map(() => null);
   for (const item of order) {
-    const desired = finite(item.y) ? item.y : cursor;
-    const y = Math.min(max, Math.max(desired, cursor, min));
-    placed[item.index] = y;
-    cursor = y + step;
+    const desired = Math.min(hi, Math.max(item.y, lo));
+    const accept = (y: number) => finite(y) && y >= lo && y <= hi && Math.abs(y - item.y) <= step && !blocked(y);
+    let chosen: number | null = accept(desired) ? desired : null;
+    if (chosen == null && step > 0) {
+      for (let delta = 1; delta <= step; delta += 1) {
+        const up = item.y - delta;
+        const down = item.y + delta;
+        if (accept(up)) { chosen = up; break; }
+        if (accept(down)) { chosen = down; break; }
+      }
+    }
+    if (chosen == null) continue;
+    occupied.push(chosen);
+    result[item.index] = chosen;
   }
-  return placed;
+  return result;
 }

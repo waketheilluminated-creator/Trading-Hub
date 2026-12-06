@@ -44,6 +44,7 @@ import {
 } from "@/lib/mobile/drawings.ts";
 import { MobileDrawingPrimitive, previewDrawing } from "@/lib/mobile/drawing-primitive.ts";
 import {
+  capMobileBadges,
   formatAlertPrice,
   selectMobileLiqBoxes,
   stackBadgeYs,
@@ -357,10 +358,16 @@ export function MobileChart() {
       const y = series.priceToCoordinate((box.lo + box.hi) / 2);
       if (y == null || !Number.isFinite(y)) return [];
       const edge = box.role === "support" ? box.hi : box.lo;
-      return [{ id: box.id, y, label: formatAlertPrice(edge), role: box.role }];
+      return [{ id: box.id, y, label: formatAlertPrice(edge), role: box.role, strength: box.liq_m }];
     });
-    const ys = stackBadgeYs(rows.map((row) => row.y), 18, 12, Math.max(12, height - 28));
-    setBadges(rows.map((row, index) => ({ ...row, y: ys[index] ?? row.y })));
+    const last = candlesRef.current.at(-1)?.close;
+    const markY = last != null ? series.priceToCoordinate(last) : null;
+    const chosen = capMobileBadges(rows, typeof markY === "number" ? markY : Number.NaN);
+    const ys = stackBadgeYs(chosen.map((row) => row.y), 18, 12, Math.max(12, height - 28), markY);
+    setBadges(chosen.flatMap((row, index) => {
+      const y = ys[index];
+      return y == null ? [] : [{ id: row.id, y, label: row.label, role: row.role }];
+    }));
   }, []);
 
   const paintReplace = useCallback((next: MarketCandle[]) => {
