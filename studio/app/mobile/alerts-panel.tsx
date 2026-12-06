@@ -67,12 +67,14 @@ export function AlertsPanel(props: {
   settingsOpen: boolean;
   notifyOn: boolean;
   soundOn: boolean;
+  liqAlertsOn: boolean;
   now: number;
   onFilterSymbol: (symbol: string) => void;
   onSegment: (segment: AlertSegment) => void;
   onToggleSettings: () => void;
   onToggleNotify: () => void;
   onToggleSound: () => void;
+  onToggleLiqAlerts: () => void;
   onTestSound: () => void;
   onCreate: () => void;
   onExpand: (id: string) => void;
@@ -99,6 +101,7 @@ export function AlertsPanel(props: {
             <button key={symbol} type="button" className={`m-chip ${props.filterSymbol === symbol ? "is-on" : ""}`} aria-pressed={props.filterSymbol === symbol} onClick={() => props.onFilterSymbol(symbol)}>{symbol}</button>
           ))}
         </div>
+        <button type="button" className={`m-tool ${props.liqAlertsOn ? "is-on" : ""}`} aria-label="Liquidation level alerts" aria-pressed={props.liqAlertsOn} title="Liquidation levels" onClick={props.onToggleLiqAlerts}>▣</button>
         <button type="button" className={`m-tool ${props.settingsOpen ? "is-on" : ""}`} aria-label="Alert settings" aria-expanded={props.settingsOpen} onClick={props.onToggleSettings}>⚙</button>
       </div>
       {props.settingsOpen && (
