@@ -5,6 +5,8 @@ import { computeMaxPain, isOptionsCurrency, parseDeribitInstrument, type Options
 
 export const KEY_LEVEL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const KEY_LEVEL_BIN_PCT = 0.5;
+/** 24h key-level map. The 10x wing is about 9.5% from entry, outside this window. */
+export const KEY_LEVEL_MAX_DISTANCE = 0.08;
 export const KEY_LEVEL_WALL_BAND = 0.1;
 /** Sum resting size across ticks this close before ranking a wall. */
 export const KEY_LEVEL_WALL_BUCKET_PCT = 0.1;
@@ -23,13 +25,13 @@ const MAX_INSTRUMENT_OI = 1e7;
 const SETTLEMENT_HOUR_UTC = 8;
 
 export const KEY_LEVELS_METHOD =
-  "Liquidation clusters: for each hour in the last 24h, opened notional is max(0, min(quote volume, (quote volume + ΔOI) / 2)); zero volume uses max(ΔOI, 0). " +
+  "Liquidation clusters: for each hour in the last 24h, opened notional is the open-interest increase capped by that hour's quote volume. Volume with no OI increase is churn and adds nothing. " +
   "That notional is split 50/50 long/short across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
-  "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels the later price path (through the live mark) has already traded are dropped. " +
+  "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 8% from the mark, are dropped. " +
   "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. The cluster is the strongest bin on each side; its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
   "Order walls: levels within ±10% of mark are summed in 0.1% bins, then the two largest bins on each side are kept per venue and market. " +
-  "Max pain: Deribit open interest on the nearest expiry that has not reached 08:00 UTC settlement.";
+  "Max pain: dollar intrinsic value, open interest times |settlement − strike|, summed across Deribit and OKX (Bybit and Binance when their public books answer) on the nearest expiry before 08:00 UTC.";
 
 export type ClusterBar = {
   time: number;
@@ -73,8 +75,12 @@ export type MaxPainLevel = {
   price: number;
   expiry: string;
   openInterest: number;
+  /** Coin OI times the mark, when the caller has one. */
+  openInterestUsd?: number;
   currency: OptionsCurrency;
 };
+
+export type OptionLot = { expiry: string; strike: number; type: "C" | "P"; oi: number };
 
 export type KeyLevelIcon = "liq-short" | "liq-long" | "wall-sell" | "wall-buy" | "pain";
 
@@ -114,12 +120,12 @@ export function keyLevelBase(symbol: string): string {
   return symbol.endsWith("USDT") ? symbol.slice(0, -4) : symbol;
 }
 
-/** (volume + ΔOI) / 2, capped by volume. With no volume, a positive OI increase is the open. */
+/** New positions are the OI increase, and they cannot exceed the coin that traded. Churn adds nothing. */
 export function openedNotional(quoteVol: number, deltaOi: number): number {
   const vol = Number.isFinite(quoteVol) && quoteVol > 0 ? quoteVol : 0;
   const delta = Number.isFinite(deltaOi) ? deltaOi : 0;
-  if (vol === 0) return Math.max(0, delta);
-  return Math.max(0, Math.min(vol, (vol + delta) / 2));
+  if (!(delta > 0) || vol === 0) return 0;
+  return Math.min(vol, delta);
 }
 
 type Level = { side: "long" | "short"; price: number; usd: number };
@@ -150,8 +156,12 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
       if (!(usd > 0) || !(tier.lev > 1)) continue;
       const longPrice = bar.close * (1 - 1 / tier.lev + KEY_LEVEL_MAINT_MARGIN);
       const shortPrice = bar.close * (1 + 1 / tier.lev - KEY_LEVEL_MAINT_MARGIN);
-      if (pathMin > longPrice && longPrice < mark && longPrice > 0) levels.push({ side: "long", price: longPrice, usd });
-      if (pathMax < shortPrice && shortPrice > mark) levels.push({ side: "short", price: shortPrice, usd });
+      if (pathMin > longPrice && longPrice < mark && longPrice > 0 && (mark - longPrice) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+        levels.push({ side: "long", price: longPrice, usd });
+      }
+      if (pathMax < shortPrice && shortPrice > mark && (shortPrice - mark) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+        levels.push({ side: "short", price: shortPrice, usd });
+      }
     }
   }
   return levels;
@@ -248,6 +258,112 @@ function settlementMs(expiry: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiry);
   if (!match) return null;
   return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), SETTLEMENT_HOUR_UTC, 0, 0);
+}
+
+const OKX_OPTION = /^([A-Z]+)-USD-(\d{2})(\d{2})(\d{2})-(\d+(?:\.\d+)?)-([CP])$/;
+const BINANCE_OPTION = /^([A-Z]+)-(\d{2})(\d{2})(\d{2})-(\d+(?:\.\d+)?)-([CP])$/;
+
+function pushLot(lots: OptionLot[], expiry: string | null, strike: number, type: string, oi: number, currency: string): void {
+  if (!expiry || !(strike > 0) || !(oi > 0) || oi > 1e12) return;
+  if (type !== "C" && type !== "P") return;
+  if (currency !== "BTC" && currency !== "ETH" && currency !== "SOL") return;
+  lots.push({ expiry, strike, type, oi });
+}
+
+export function parseDeribitOptionLots(payload: unknown, currency: OptionsCurrency): OptionLot[] {
+  const rows = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === "object" && Array.isArray((payload as { result?: unknown }).result)
+      ? (payload as { result: unknown[] }).result
+      : null;
+  if (!rows) return [];
+  const lots: OptionLot[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as { instrument_name?: unknown; open_interest?: unknown };
+    const parsed = parseDeribitInstrument(record.instrument_name);
+    if (!parsed || parsed.currency !== currency) continue;
+    pushLot(lots, parsed.expiry, parsed.strike, parsed.type, Number(record.open_interest), currency);
+  }
+  return lots;
+}
+
+export function parseOkxOptionLots(payload: unknown, currency: string): OptionLot[] {
+  if (!payload || typeof payload !== "object") return [];
+  const code = (payload as { code?: unknown }).code;
+  if (code != null && String(code) !== "0") return [];
+  const rows = (payload as { data?: unknown }).data;
+  if (!Array.isArray(rows)) return [];
+  const lots: OptionLot[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const inst = String((row as { instId?: unknown }).instId ?? "");
+    const match = OKX_OPTION.exec(inst);
+    if (!match || match[1] !== currency) continue;
+    const oi = Number((row as { oiCcy?: unknown }).oiCcy);
+    pushLot(lots, `20${match[2]}-${match[3]}-${match[4]}`, Number(match[5]), match[6], oi, currency);
+  }
+  return lots;
+}
+
+export function parseBinanceOptionLots(payload: unknown, currency: string): OptionLot[] {
+  const rows = Array.isArray(payload) ? payload : payload && typeof payload === "object" && Array.isArray((payload as { data?: unknown }).data) ? (payload as { data: unknown[] }).data : null;
+  if (!rows) return [];
+  const lots: OptionLot[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as { symbol?: unknown; sumOpenInterest?: unknown; openInterest?: unknown };
+    const match = BINANCE_OPTION.exec(String(record.symbol ?? ""));
+    if (!match || match[1] !== currency) continue;
+    const oi = Number(record.sumOpenInterest ?? record.openInterest);
+    pushLot(lots, `20${match[2]}-${match[3]}-${match[4]}`, Number(match[5]), match[6], oi, currency);
+  }
+  return lots;
+}
+
+export function parseBybitOptionLots(payload: unknown, currency: string): OptionLot[] {
+  const list = (payload as { result?: { list?: unknown } } | null)?.result?.list;
+  if (!Array.isArray(list)) return [];
+  const lots: OptionLot[] = [];
+  for (const row of list) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as { symbol?: unknown; openInterest?: unknown };
+    const parsed = parseDeribitInstrument(record.symbol);
+    if (!parsed || parsed.currency !== currency) continue;
+    const oi = Number(record.openInterest);
+    pushLot(lots, parsed.expiry, parsed.strike, parsed.type, oi, currency);
+  }
+  return lots;
+}
+
+/** Dollar intrinsic on the summed book. A later expiry with more OI does not replace a nearer one. */
+export function maxPainFromLots(lots: readonly OptionLot[], now: Date, currency: OptionsCurrency): MaxPainLevel | null {
+  if (!isOptionsCurrency(currency)) return null;
+  const nowMs = now.getTime();
+  const books = new Map<string, Map<number, { strike: number; callOi: number; putOi: number }>>();
+  for (const lot of lots) {
+    if (!lot || (lot.type !== "C" && lot.type !== "P")) continue;
+    if (!(lot.oi > 0) || !Number.isFinite(lot.oi) || !(lot.strike > 0)) continue;
+    const settle = settlementMs(lot.expiry);
+    if (settle == null || nowMs >= settle) continue;
+    let strikes = books.get(lot.expiry);
+    if (!strikes) {
+      strikes = new Map();
+      books.set(lot.expiry, strikes);
+    }
+    const row = strikes.get(lot.strike) ?? { strike: lot.strike, callOi: 0, putOi: 0 };
+    if (lot.type === "C") row.callOi += lot.oi;
+    else row.putOi += lot.oi;
+    strikes.set(lot.strike, row);
+  }
+  const expiry = [...books.keys()].sort()[0];
+  if (!expiry) return null;
+  const strikes = [...(books.get(expiry)?.values() ?? [])];
+  const price = computeMaxPain(strikes);
+  if (price == null) return null;
+  const openInterest = strikes.reduce((sum, row) => sum + row.callOi + row.putOi, 0);
+  if (!(openInterest > 0)) return null;
+  return { price, expiry, openInterest, currency };
 }
 
 export function nearestExpiryMaxPain(input: {
@@ -406,7 +522,8 @@ function parseMaxPain(value: unknown): MaxPainLevel | null {
   const price = finitePrice(row.price);
   const openInterest = typeof row.openInterest === "number" && Number.isFinite(row.openInterest) && row.openInterest > 0 ? row.openInterest : null;
   if (price == null || openInterest == null) return null;
-  return { price, expiry: row.expiry, openInterest, currency: row.currency };
+  const openInterestUsd = typeof row.openInterestUsd === "number" && Number.isFinite(row.openInterestUsd) && row.openInterestUsd >= 0 ? row.openInterestUsd : undefined;
+  return { price, expiry: row.expiry, openInterest, ...(openInterestUsd != null ? { openInterestUsd } : {}), currency: row.currency };
 }
 
 export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null {

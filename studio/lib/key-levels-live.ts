@@ -15,18 +15,23 @@ import {
   KEY_LEVELS_METHOD,
   computeLiquidationClusters,
   keyLevelBase,
-  nearestExpiryMaxPain,
+  maxPainFromLots,
+  parseBinanceOptionLots,
+  parseBybitOptionLots,
+  parseDeribitOptionLots,
   parseKeyLevelsSnapshot,
+  parseOkxOptionLots,
   parseKeyLevelsSymbol,
   selectOrderWalls,
   type ClusterBar,
+  type OptionLot,
   type KeyLevelsSnapshot,
   type OrderWallLevel,
   type WallBook,
   type WallMarket,
   type WallVenue,
 } from "./key-levels.ts";
-import { isOptionsCurrency } from "./options-oi.ts";
+import { isOptionsCurrency, type OptionsCurrency } from "./options-oi.ts";
 import { toOkxSpotInstId, toOkxSwapInstId } from "./market-venues.ts";
 
 export const KEY_LEVELS_FETCH_MS = 2_500;
@@ -318,6 +323,39 @@ async function loadOkxBook(fetchImpl: FetchLike, instId: string, timeoutMs: numb
   return shallow.status === 200 ? parseOkxDepthBook(shallow.body) : null;
 }
 
+async function loadOptionLots(currency: OptionsCurrency, fetchImpl: FetchLike, timeoutMs: number): Promise<{ lots: OptionLot[]; failed: string[] }> {
+  const [deribit, okx, bybit] = await Promise.all([
+    readJson(fetchImpl, `https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=${currency}&kind=option`, timeoutMs, { redirect: "manual" }),
+    readJson(fetchImpl, `https://www.okx.com/api/v5/public/open-interest?instType=OPTION&uly=${currency}-USD`, timeoutMs),
+    readJson(fetchImpl, `https://api.bybit.com/v5/market/tickers?category=option&baseCoin=${currency}`, timeoutMs),
+  ]);
+  const lots: OptionLot[] = [];
+  const failed: string[] = [];
+  if (deribit.status === 200) lots.push(...parseDeribitOptionLots(deribit.body, currency));
+  else failed.push("deribit");
+  if (okx.status === 200) lots.push(...parseOkxOptionLots(okx.body, currency));
+  else failed.push("okx-options");
+  if (bybit.status === 200) {
+    const parsed = parseBybitOptionLots(bybit.body, currency);
+    if (parsed.length) lots.push(...parsed);
+    else failed.push("bybit-options");
+  } else failed.push("bybit-options");
+  return { lots, failed };
+}
+
+async function withBinanceOptions(currency: OptionsCurrency, lots: OptionLot[], fetchImpl: FetchLike, timeoutMs: number, now: number, failed: string[]): Promise<OptionLot[]> {
+  const draft = maxPainFromLots(lots, new Date(now), currency);
+  if (!draft) {
+    failed.push("binance-options");
+    return lots;
+  }
+  const expiration = draft.expiry.slice(2).replaceAll("-", "");
+  const binance = await readJson(fetchImpl, `https://www.binance.com/eapi/v1/openInterest?underlyingAsset=${currency}USDT&expiration=${expiration}`, timeoutMs);
+  const parsed = binance.status === 200 ? parseBinanceOptionLots(binance.body, currency) : [];
+  if (!parsed.length) failed.push("binance-options");
+  return parsed.length ? [...lots, ...parsed] : lots;
+}
+
 async function loadHyperliquidBook(fetchImpl: FetchLike, base: string, timeoutMs: number): Promise<DepthBook | null> {
   const responses = await Promise.all(hyperliquidBookBodies(base).map((body) => (
     readJson(fetchImpl, "https://api.hyperliquid.xyz/info", timeoutMs, { method: "POST", body })
@@ -371,7 +409,7 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     coinbaseBook,
     bitfinexBookRaw,
     hyperliquidRaw,
-    deribitRaw,
+    optionBook,
   ] = await Promise.all([
     fetchLiveMark(symbol, fetchImpl, timeoutMs),
     firstHost(fetchImpl, BINANCE_FAPI_HOSTS, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=${BARS}`, timeoutMs),
@@ -386,9 +424,7 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     readJson(fetchImpl, `https://api.exchange.coinbase.com/products/${encodeURIComponent(`${base}-USD`)}/book?level=2`, timeoutMs),
     loadBitfinexBook(fetchImpl, base, timeoutMs),
     loadHyperliquidBook(fetchImpl, base, timeoutMs),
-    currency
-      ? readJson(fetchImpl, `https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=${currency}&kind=option`, timeoutMs, { redirect: "manual" })
-      : Promise.resolve(null),
+    currency ? loadOptionLots(currency, fetchImpl, timeoutMs) : Promise.resolve(null),
   ]);
 
   const binanceBars = attachOi(parseBinanceClusterKlines(binanceKlines), parseBinanceOiHist(binanceOi));
@@ -414,13 +450,11 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
   pushBook(books, venuesFailed, "hyperliquid", "futures", hyperliquidRaw, "hyperliquid");
 
   let maxPain: KeyLevelsSnapshot["maxPain"] = null;
-  if (currency && deribitRaw) {
-    const rows = deribitRaw.status === 200 && deribitRaw.body && typeof deribitRaw.body === "object" ? (deribitRaw.body as { result?: unknown }).result : null;
-    if (!Array.isArray(rows)) venuesFailed.push("deribit");
-    else {
-      maxPain = nearestExpiryMaxPain({ currency, rows, now: new Date(now) });
-      if (!rows.length) venuesFailed.push("deribit");
-    }
+  if (currency && optionBook) {
+    const lots = await withBinanceOptions(currency, optionBook.lots, fetchImpl, timeoutMs, now, optionBook.failed);
+    venuesFailed.push(...optionBook.failed);
+    maxPain = maxPainFromLots(lots, new Date(now), currency);
+    if (maxPain && markPrice > 0) maxPain = { ...maxPain, openInterestUsd: maxPain.openInterest * markPrice };
   }
 
   if (!binanceBars.length) venuesFailed.push("binance-oi");

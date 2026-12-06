@@ -76,7 +76,7 @@ for (const row of rows) {
   printSide("short", row.clusters.shortTop);
   printSide("long", row.clusters.longTop);
   const pain = row.maxPain;
-  console.log(pain ? `max pain ${px(pain.price)}  ${pain.expiry}  OI ${pain.openInterest} ${pain.currency}` : "max pain unavailable");
+  console.log(pain ? `max pain ${px(pain.price)}  ${pain.expiry}  OI ${pain.openInterest} ${pain.currency}${pain.openInterestUsd ? ` (${usd(pain.openInterestUsd)})` : ""}` : "max pain unavailable");
   const walls = [...row.walls].sort((a, b) => b.price - a.price);
   if (!walls.length) console.log("walls: none inside ±10% of the returned books");
   for (const wall of walls) console.log(`${wall.side.padEnd(4)} ${px(wall.price).padStart(12)}  ${wall.label.padEnd(22)} ${usd(wall.notionalUsd)}`);

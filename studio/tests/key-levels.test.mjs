@@ -5,12 +5,14 @@ import {
   KEY_LEVEL_BIN_PCT,
   KEY_LEVEL_LEVERAGE_TIERS,
   KEY_LEVEL_MAINT_MARGIN,
+  KEY_LEVEL_MAX_DISTANCE,
   KEY_LEVEL_WALL_BAND,
   KEY_LEVEL_WALL_BUCKET_PCT,
   KEY_LEVEL_WALLS_PER_SIDE,
   KEY_LEVEL_WINDOW_MS,
   buildKeyLevelLadder,
   computeLiquidationClusters,
+  maxPainFromLots,
   nearestExpiryMaxPain,
   openedNotional,
   parseKeyLevelsSymbol,
@@ -52,17 +54,18 @@ function bar(hoursAgo, overrides = {}) {
   };
 }
 
-test("opened notional is (volume + ΔOI) / 2, capped by volume, and never negative", () => {
+test("opened notional is the OI increase capped by traded volume, so churn does not count", () => {
   assert.equal(openedNotional(1000, 1000), 1000);
-  assert.equal(openedNotional(1000, 40), 520);
+  assert.equal(openedNotional(1e12, 40), 40);
   assert.equal(openedNotional(1000, -1500), 0);
-  assert.equal(openedNotional(0, 50), 50);
+  assert.equal(openedNotional(0, 50), 0);
   assert.equal(openedNotional(100, 300), 100);
-  assert.equal(openedNotional(-5, 10), 10);
+  assert.equal(openedNotional(-5, 10), 0);
 });
 
 test("24h clusters use 0.5% bins, the H2 leverage mix, and ignore bars outside the window", () => {
   assert.equal(KEY_LEVEL_BIN_PCT, 0.5);
+  assert.equal(KEY_LEVEL_MAX_DISTANCE, 0.08);
   assert.equal(KEY_LEVEL_WINDOW_MS, 24 * HOUR);
   assert.equal(KEY_LEVEL_MAINT_MARGIN, REPLAY_MAINT_MARGIN);
   assert.deepEqual(KEY_LEVEL_LEVERAGE_TIERS, REPLAY_LEVERAGE_TIERS);
@@ -87,13 +90,13 @@ test("24h clusters use 0.5% bins, the H2 leverage mix, and ignore bars outside t
   assert.equal(clusters.short.intensityUsd, tierUsd(0.3));
   assert.ok(Math.abs(clusters.long.price - longLiqPrice(entry, 25)) < 1e-6);
   assert.ok(Math.abs(clusters.short.price - shortLiqPrice(entry, 25)) < 1e-6);
-  assert.equal(clusters.shortTop.length, 3);
-  assert.equal(clusters.longTop.length, 3);
+  assert.equal(clusters.shortTop.length, 2);
+  assert.equal(clusters.longTop.length, 2);
   assert.equal(clusters.shortTop[0].price, clusters.short.price);
   assert.ok(clusters.shortTop[0].intensityUsd >= clusters.shortTop[1].intensityUsd);
-  assert.ok(clusters.shortTop[1].intensityUsd >= clusters.shortTop[2].intensityUsd);
-  assert.ok(clusters.shortTop.every((row) => row.hi > row.lo));
-  assert.ok(Math.abs(clusters.shortTop[2].price - shortLiqPrice(entry, 50)) < 1e-6);
+  assert.ok(Math.abs(clusters.shortTop[1].price - shortLiqPrice(entry, 50)) < 1e-6);
+  assert.ok(Math.abs((clusters.long.price - 100) / 100) <= KEY_LEVEL_MAX_DISTANCE);
+  assert.ok(clusters.longTop.every((row) => Math.abs(row.price - longLiqPrice(entry, 10)) > 1));
   assert.ok(clusters.long.hi - clusters.long.lo <= 100 * 0.005 + 1e-9);
   const doubled = computeLiquidationClusters({
     mark: 100,
@@ -116,8 +119,7 @@ test("a price path that already traded through a liquidation removes that level"
       bar(1, { quoteVol: 0, oiUsd: 2000, close: 100, low: 96, high: 100 }),
     ]],
   });
-  assert.ok(Math.abs(clusters.long.price - longLiqPrice(100, 10)) < 1e-6);
-  assert.equal(clusters.long.intensityUsd, 150);
+  assert.equal(clusters.long, null);
   assert.ok(Math.abs(clusters.short.price - shortLiqPrice(100, 25)) < 1e-6);
 });
 
@@ -206,6 +208,26 @@ test("order walls bucket adjacent ticks at 0.1% and keep the top 2 per side", ()
   assert.equal(mergedSells[0].notionalUsd, 30300);
   assert.equal(mergedSells[1].notionalUsd, 10300);
   assert.equal(merged.some((wall) => wall.price === 8000 || wall.price === 12000 || wall.price === 9700 || wall.price === 10200), false);
+});
+
+test("max pain sums venue open interest in dollars and keeps the nearest expiry", () => {
+  const now = new Date("2026-12-06T04:30:00Z");
+  const alone = [
+    { expiry: "2026-12-07", strike: 100, type: "C", oi: 1 },
+    { expiry: "2026-12-07", strike: 110, type: "P", oi: 100 },
+  ];
+  const other = [
+    { expiry: "2026-12-07", strike: 100, type: "C", oi: 100 },
+    { expiry: "2026-12-07", strike: 110, type: "P", oi: 1 },
+    { expiry: "2026-12-25", strike: 200, type: "C", oi: 5000 },
+    { expiry: "2026-12-25", strike: 200, type: "P", oi: 5000 },
+  ];
+  assert.equal(maxPainFromLots(alone, now, "ETH").price, 110);
+  const summed = maxPainFromLots([...alone, ...other], now, "ETH");
+  assert.equal(summed.expiry, "2026-12-07");
+  assert.equal(summed.price, 100);
+  assert.equal(summed.openInterest, 202);
+  assert.equal(summed.currency, "ETH");
 });
 
 test("max pain is the nearest unexpired Deribit expiry, not the largest book", () => {
