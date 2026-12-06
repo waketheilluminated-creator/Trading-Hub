@@ -34,6 +34,15 @@ import {
 import { MobileKeyLevelPrimitive } from "@/lib/mobile/key-level-primitive.ts";
 import { createMobileAlertSound, type MobileAlertSound } from "@/lib/mobile-alert-sound.ts";
 import { deliverNativeAlert, isNativeShell, requestNativeNotifications, type NativeAlertCooldown } from "@/lib/native-alerts.ts";
+import {
+  evaluateLiqClusterAlerts,
+  liqClusterAlertLevels,
+  readFiredLiqLevels,
+  readLiqClusterAlertsEnabled,
+  writeFiredLiqLevels,
+  writeLiqClusterAlertsEnabled,
+  type FiredLiqLevels,
+} from "@/lib/mobile/liq-cluster-alerts.ts";
 import { configureNativeShell, loadNativeAlertPlatform } from "@/lib/native-runtime.ts";
 import {
   applyTap,
@@ -278,6 +287,9 @@ export function MobileChart() {
   const boxesRef = useRef<MobileLiqBox[]>([]);
   const cooldownRef = useRef<Record<string, number>>({});
   const nativeCooldownRef = useRef<NativeAlertCooldown>({});
+  const liqFiredRef = useRef<FiredLiqLevels>({});
+  const liqPrevRef = useRef<number | null>(null);
+  const liqOnRef = useRef(true);
   const soundRef = useRef<MobileAlertSound | null>(null);
   const postedRef = useRef(new Set<string>());
   const readyRef = useRef(false);
@@ -312,6 +324,7 @@ export function MobileChart() {
   const [alertsOn] = useState(true);
   const [soundOn, setSoundOn] = useState(false);
   const [notifyOn, setNotifyOn] = useState(false);
+  const [liqClusterAlertsOn, setLiqClusterAlertsOn] = useState(true);
   const [unread, setUnread] = useState(0);
   const [book, setBook] = useState<AlertListState>({ alerts: [], draft: null, edit: null, expandedId: null });
   const [alertSymbol, setAlertSymbol] = useState("ALL");
@@ -448,7 +461,7 @@ export function MobileChart() {
     return { time, price: priceAt };
   }
 
-  async function deliver(event: TouchFire, gate: { sound: boolean; notify: boolean; symbol?: string; interval?: ChartInterval } = { sound: true, notify: true }) {
+  async function deliver(event: TouchFire, gate: { sound: boolean; notify: boolean; symbol?: string; interval?: ChartInterval; ownSwitch?: boolean } = { sound: true, notify: true }) {
     const message = event.message;
     const alertSymbol = gate.symbol ?? symbolRef.current;
     const alertInterval = gate.interval ?? intervalRef.current;
@@ -456,6 +469,7 @@ export function MobileChart() {
     if (tabRef.current !== "alerts") setUnread((count) => Math.min(99, count + 1));
     const sound = soundRef.current;
     const title = "Trading Hub";
+    const wantNotify = Boolean(gate.notify && (gate.ownSwitch || notifyOnRef.current));
     if (isNativeShell()) {
       const nativeNow = Date.now();
       void loadNativeAlertPlatform()
@@ -465,7 +479,7 @@ export function MobileChart() {
             id: event.id,
             title,
             body: message,
-            notify: Boolean(gate.notify && notifyOnRef.current),
+            notify: wantNotify,
             sound: Boolean(gate.sound && soundOnRef.current),
             platform,
             cooldown: nativeCooldownRef.current,
@@ -478,7 +492,7 @@ export function MobileChart() {
       if (gate.sound && soundOnRef.current && sound?.unlocked) void sound.play();
       try {
         const registration = await navigator.serviceWorker?.getRegistration();
-        if (gate.notify && notifyOnRef.current && registration && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        if (wantNotify && registration && typeof Notification !== "undefined" && Notification.permission === "granted") {
           await registration.showNotification(title, { body: message, silent: false });
         }
       } catch { /* notification unavailable until the PWA is installed */ }
@@ -537,6 +551,19 @@ export function MobileChart() {
     setSoundOn(true);
     await sound.play();
     setToast("Test Sound");
+  }
+
+  function toggleLiqClusterAlerts() {
+    const next = !liqOnRef.current;
+    liqOnRef.current = next;
+    liqPrevRef.current = candlesRef.current.length ? candlesRef.current[candlesRef.current.length - 1].close : liqPrevRef.current;
+    writeLiqClusterAlertsEnabled(window.localStorage, next);
+    setLiqClusterAlertsOn(next);
+    if (next && isNativeShell()) {
+      void loadNativeAlertPlatform().then((platform) => {
+        if (platform) void requestNativeNotifications(platform);
+      });
+    }
   }
 
   async function toggleNotify() {
@@ -916,6 +943,62 @@ export function MobileChart() {
   }, [showWalls, showClusters, showMaxPain, symbol]);
 
   useEffect(() => {
+    if (!liqClusterAlertsOn || showWalls || showClusters || showMaxPain) return;
+    let active = true;
+    const load = () => {
+      fetch(`/api/key-levels?symbol=${encodeURIComponent(symbol)}`)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: unknown) => {
+          if (!active) return;
+          const snapshot = parseKeyLevelsSnapshot(body);
+          if (snapshot) setKeyLevels(snapshot);
+        })
+        .catch(() => {});
+    };
+    void load();
+    const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [liqClusterAlertsOn, showWalls, showClusters, showMaxPain, symbol]);
+
+  useEffect(() => {
+    liqFiredRef.current = readFiredLiqLevels(window.localStorage);
+    const enabled = readLiqClusterAlertsEnabled(window.localStorage);
+    liqOnRef.current = enabled;
+    const frame = window.requestAnimationFrame(() => setLiqClusterAlertsOn(enabled));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    const live = candles.length ? candles[candles.length - 1].close : 0;
+    if (!(live > 0)) return;
+    const prev = liqPrevRef.current;
+    liqPrevRef.current = live;
+    if (!liqOnRef.current || !keyLevels || keyLevels.symbol !== symbol) return;
+    const outcome = evaluateLiqClusterAlerts({
+      symbol,
+      prev,
+      price: live,
+      levels: liqClusterAlertLevels(keyLevels),
+      fired: liqFiredRef.current,
+      now: Date.now(),
+    });
+    if (outcome.fires.length === 0) return;
+    liqFiredRef.current = outcome.fired;
+    writeFiredLiqLevels(window.localStorage, outcome.fired);
+    for (const fire of outcome.fires) {
+      void deliver({
+        id: fire.id,
+        kind: fire.direction === "down" ? "down" : "up",
+        target: "horizontal",
+        price: fire.price,
+        lo: null,
+        hi: null,
+        message: fire.message,
+      }, { sound: soundOnRef.current, notify: true, ownSwitch: true, symbol });
+    }
+  }, [candles, keyLevels, symbol, liqClusterAlertsOn]);
+
+  useEffect(() => {
     const live = candles.length ? candles[candles.length - 1].close : 0;
     const lines = keyLevels && keyLevels.symbol === symbol
       ? mobileKeyLevelLines(keyLevels, { walls: showWalls, clusters: showClusters, maxPain: showMaxPain })
@@ -1126,6 +1209,8 @@ export function MobileChart() {
             settingsOpen={settingsOpen}
             notifyOn={notifyOn}
             soundOn={soundOn}
+            liqAlertsOn={liqClusterAlertsOn}
+            onToggleLiqAlerts={toggleLiqClusterAlerts}
             now={now}
             onFilterSymbol={setAlertSymbol}
             onSegment={setAlertSegment}
