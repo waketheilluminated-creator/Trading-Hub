@@ -123,6 +123,8 @@ import { candleThemeOptions, chartPalette, chartThemeOptions } from "@/lib/chart
 import { AiAnalystDrawer } from "@/components/ai-analyst-drawer";
 import { DrawingToolbar } from "@/components/drawing-toolbar";
 import { OverlayToggles } from "@/components/overlay-toggles";
+import { KeyLevelsLadder } from "@/components/key-levels-ladder";
+import { KEY_LEVELS_POLL_MS, KEY_LEVELS_STORAGE_KEY, buildKeyLevelLadder, parseKeyLevelsSnapshot, type KeyLevelsSnapshot } from "@/lib/key-levels.ts";
 import { LargeOrderDock } from "@/components/large-order-dock";
 import { SymbolSearchDialog, type SymbolSearchMarket } from "@/components/symbol-search-dialog";
 import { AlertDialog } from "@/components/alert-dialog";
@@ -515,6 +517,17 @@ export function TradingWorkspace() {
     writeStoredFlag(window.localStorage, LIQ_HEATMAP_STORAGE_KEY, typeof next === "function" ? next(current) : next);
     notifyPanePrefs();
   }, [liqProbe, symbol]);
+  const showKeyLevels = useSyncExternalStore(
+    subscribePanePrefs,
+    () => readClientPaneFlag(window.localStorage, KEY_LEVELS_STORAGE_KEY, false),
+    () => false,
+  );
+  const setShowKeyLevels = useCallback((next: boolean | ((current: boolean) => boolean)) => {
+    const current = readStoredFlag(window.localStorage, KEY_LEVELS_STORAGE_KEY, false);
+    writeStoredFlag(window.localStorage, KEY_LEVELS_STORAGE_KEY, typeof next === "function" ? next(current) : next);
+    notifyPanePrefs();
+  }, []);
+  const [keyLevels, setKeyLevels] = useState<KeyLevelsSnapshot | null>(null);
   const [liqModel, setLiqModel] = useState<(LiqHeatmapChartModel & { symbol: string }) | null>(null);
   const [liqRefreshing, setLiqRefreshing] = useState<string | null>(null);
   const [liqCooldown, setLiqCooldown] = useState<{ symbol: string; until: number } | null>(null);
@@ -1083,6 +1096,24 @@ export function TradingWorkspace() {
     const timer = window.setInterval(() => void load(false), LIQ_HEATMAP_POLL_MS);
     return () => { active = false; window.clearInterval(timer); };
   }, [showLiqHeatmap, symbol]);
+
+  useEffect(() => {
+    if (!showKeyLevels) return;
+    let active = true;
+    const load = () => {
+      fetch(`/api/key-levels?symbol=${encodeURIComponent(symbol)}`)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: unknown) => {
+          if (!active) return;
+          const snapshot = parseKeyLevelsSnapshot(body);
+          if (snapshot) setKeyLevels(snapshot);
+        })
+        .catch(() => {});
+    };
+    void load();
+    const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [showKeyLevels, symbol]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -1801,6 +1832,8 @@ export function TradingWorkspace() {
                 onExecutedLargeTradesToggle={() => setShowLargeTrades((value) => !value)}
                 liqHeatmapVisible={showLiqHeatmap}
                 onLiqHeatmapToggle={() => setShowLiqHeatmap((value) => !value)}
+                keyLevelsVisible={showKeyLevels}
+                onKeyLevelsToggle={() => setShowKeyLevels((value) => !value)}
                 liqRefreshState={liqRefreshState}
                 liqRefreshCooldownSec={liqCooldownSec}
                 onLiqRefresh={refreshLiqZones}
@@ -1841,6 +1874,17 @@ export function TradingWorkspace() {
               onRange={applyWallRange}
               notice={[showLargeOrderSr ? largeOrderNotice : null, showLargeTrades ? largeTradeNotice : null].filter(Boolean).join(" ") || null}
             />}
+            {showKeyLevels && keyLevels && keyLevels.symbol === symbol && (
+              <KeyLevelsLadder
+                rows={buildKeyLevelLadder({
+                  markPrice: keyLevels.markPrice,
+                  clusters: keyLevels.clusters,
+                  maxPain: keyLevels.maxPain,
+                  walls: keyLevels.walls,
+                })}
+                asOf={keyLevels.asOf}
+              />
+            )}
             <div className="chart-canvas" ref={chartHost} />
             {showLiqHeatmap && <div ref={liqTipRef} className="liq-heatmap-tip" role="tooltip" hidden />}
             {showLargeOrderSr && <div ref={wallTipRef} className="liq-heatmap-tip wall-zone-tip" role="tooltip" data-wall-zone-tip hidden />}

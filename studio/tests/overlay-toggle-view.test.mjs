@@ -13,7 +13,7 @@ function effectsDependingOn(name) {
 }
 
 test("TH-BUG-03: overlay toggles never touch the visible time range or price scale", () => {
-  for (const toggle of ["showLargeOrderSr", "showLargeTrades", "showLiqHeatmap"]) {
+  for (const toggle of ["showLargeOrderSr", "showLargeTrades", "showLiqHeatmap", "showKeyLevels"]) {
     const bodies = effectsDependingOn(toggle);
     assert.ok(bodies.length > 0, `${toggle} drives at least one overlay effect`);
     for (const body of bodies) {

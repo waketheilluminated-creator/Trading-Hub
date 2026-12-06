@@ -7,6 +7,8 @@ type OverlayTogglesProps = {
   onExecutedLargeTradesToggle(): void;
   liqHeatmapVisible: boolean;
   onLiqHeatmapToggle(): void;
+  keyLevelsVisible: boolean;
+  onKeyLevelsToggle(): void;
   liqRefreshState?: "idle" | "loading" | "cooldown" | "unsupported";
   liqRefreshCooldownSec?: number;
   onLiqRefresh?(): void;
@@ -43,6 +45,15 @@ function LargeTradesIcon() {
   );
 }
 
+function KeyLevelsIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" data-icon="key-levels">
+      <path d="M6 3.2v13.6M14 3.2v13.6" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M6 6.6h8M6 10h8M6 13.4h8" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
 function LiqHeatmapIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" data-icon="liq-heatmap">
@@ -59,6 +70,8 @@ export function OverlayToggles({
   onExecutedLargeTradesToggle,
   liqHeatmapVisible,
   onLiqHeatmapToggle,
+  keyLevelsVisible,
+  onKeyLevelsToggle,
   liqRefreshState = "unsupported",
   liqRefreshCooldownSec = 0,
   onLiqRefresh,
@@ -66,6 +79,7 @@ export function OverlayToggles({
   const unfilledLabel = unfilledLargeOrdersVisible ? "Hide unfilled large orders" : "Show unfilled large orders";
   const executedLabel = executedLargeTradesVisible ? "Hide executed large trades" : "Show executed large trades";
   const liqLabel = liqHeatmapVisible ? "Hide liquidation heatmap" : "Show liquidation heatmap";
+  const keyLevelsLabel = keyLevelsVisible ? "Hide key levels" : "Show key levels";
 
   return (
     <div className="overlay-toggles" aria-label="Chart overlays">
@@ -121,6 +135,19 @@ export function OverlayToggles({
             {liqRefreshState === "cooldown" && <span className="liq-refresh-countdown">{liqRefreshCooldownSec}</span>}
           </button>}
         </div>
+      </div>
+      <div className="rail-group" role="group" aria-label="Key levels" data-rail-group="key-levels">
+        <button
+          type="button"
+          className={`tool-button ${keyLevelsVisible ? "active" : ""}`}
+          aria-label={keyLevelsLabel}
+          aria-pressed={keyLevelsVisible}
+          data-rail-tool="key-levels"
+          title="Key levels: 24h liquidation clusters, nearest-expiry max pain, and the largest resting orders within 10% of price"
+          onClick={onKeyLevelsToggle}
+        >
+          <KeyLevelsIcon />
+        </button>
       </div>
     </div>
   );

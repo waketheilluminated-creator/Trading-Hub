@@ -13,12 +13,15 @@ import { computeReplayLiq, type OiPoint, type PriceBar } from "./replay/liq-repl
 
 export const BINANCE_LIQ_HOSTS = ["https://fapi.binance.com", "https://www.binance.com"] as const;
 export const LIQ_LIVE_TTL_MS = 5 * 60 * 1000;
+/** Bands stay cached; the mark is refreshed on its own so it cannot sit on an hour-old close. */
+export const LIQ_MARK_TTL_MS = 15_000;
 export const LIQ_LIVE_FETCH_MS = 2_000;
+const MARK_BAR_GAP = 0.15;
 const LIQ_LIVE_BARS = 180;
 const LIQ_LIVE_MAX_CACHED = 40;
 
 export type LiveLiqCache = {
-  values: Map<string, { at: number; snapshot: LiqHeatmapSnapshot }>;
+  values: Map<string, { at: number; markAt: number; snapshot: LiqHeatmapSnapshot }>;
   inflight: Map<string, Promise<LiqHeatmapSnapshot | null>>;
 };
 
@@ -150,6 +153,57 @@ export function parseBybitOiUsd(payload: unknown): number | null {
   return twoSided != null && twoSided > 0 ? twoSided / 2 : null;
 }
 
+function positivePrice(value: unknown): number | null {
+  const n = finite(value);
+  return n != null && n > 0 ? n : null;
+}
+
+/** Binance premium index: `{ markPrice }` or a one-row array. */
+export function parseBinancePremiumIndex(payload: unknown): number | null {
+  const row = Array.isArray(payload) ? payload[0] : payload;
+  if (!row || typeof row !== "object") return null;
+  return positivePrice((row as { markPrice?: unknown }).markPrice);
+}
+
+export function parseOkxMarkPrice(payload: unknown): number | null {
+  if (!payload || typeof payload !== "object") return null;
+  const code = (payload as { code?: unknown }).code;
+  if (code != null && String(code) !== "0") return null;
+  const row = Array.isArray((payload as { data?: unknown }).data) ? (payload as { data: unknown[] }).data[0] : null;
+  if (!row || typeof row !== "object") return null;
+  return positivePrice((row as { markPx?: unknown }).markPx);
+}
+
+export function parseBybitMarkPrice(payload: unknown): number | null {
+  const list = (payload as { result?: { list?: unknown } } | null)?.result?.list;
+  const row = Array.isArray(list) ? list[0] : null;
+  if (!row || typeof row !== "object") return null;
+  return positivePrice((row as { markPrice?: unknown }).markPrice);
+}
+
+export function parseBitgetMarkPrice(payload: unknown): number | null {
+  if (!payload || typeof payload !== "object") return null;
+  const code = (payload as { code?: unknown }).code;
+  if (code != null && String(code) !== "00000") return null;
+  const data = (payload as { data?: unknown }).data;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== "object") return null;
+  return positivePrice((row as { markPrice?: unknown }).markPrice);
+}
+
+/**
+ * Prefer a live mark. Reject a ticker more than 15% from the latest bar close so a bad
+ * payload cannot drag the heatmap to a nonsense price. A missing ticker keeps the bar close.
+ */
+export function acceptLiveMark(ticker: number | null, barClose: number): number {
+  const close = Number.isFinite(barClose) && barClose > 0 ? barClose : null;
+  const tick = ticker != null && Number.isFinite(ticker) && ticker > 0 ? ticker : null;
+  if (tick == null) return close ?? barClose;
+  if (close == null) return tick;
+  if (Math.abs(tick - close) / close > MARK_BAR_GAP) return close;
+  return tick;
+}
+
 /** Bitget `size` is base-coin open interest. USD = size × mark. */
 export function parseBitgetOiUsd(payload: unknown, mark: number): number | null {
   if (!(mark > 0) || !payload || typeof payload !== "object") return null;
@@ -233,17 +287,42 @@ function oiMap(usd: Record<VenueName, number | null>, now: number): Record<strin
   return out;
 }
 
+export async function fetchLiveMark(symbol: string, fetchImpl: FetchLike, timeoutMs: number): Promise<number | null> {
+  if (!isLiqSymbol(symbol)) return null;
+  const premium = await firstBinance(fetchImpl, `/fapi/v1/premiumIndex?symbol=${symbol}`, timeoutMs);
+  const fromBinance = parseBinancePremiumIndex(premium);
+  if (fromBinance) return fromBinance;
+  const inst = toOkxSwapInstId(symbol);
+  const okx = await readJson(fetchImpl, `https://www.okx.com/api/v5/public/mark-price?instId=${encodeURIComponent(inst)}`, timeoutMs);
+  if (okx.status === 200) {
+    const px = parseOkxMarkPrice(okx.body);
+    if (px) return px;
+  }
+  const bybit = await readJson(fetchImpl, `https://api.bybit.com/v5/market/tickers?category=linear&symbol=${symbol}`, timeoutMs);
+  if (bybit.status === 200) {
+    const px = parseBybitMarkPrice(bybit.body);
+    if (px) return px;
+  }
+  const bitget = await readJson(fetchImpl, `https://api.bitget.com/api/v2/mix/market/ticker?symbol=${symbol}&productType=USDT-FUTURES`, timeoutMs);
+  if (bitget.status === 200) {
+    const px = parseBitgetMarkPrice(bitget.body);
+    if (px) return px;
+  }
+  return null;
+}
+
 async function computeUncached(symbol: string, deps: LiveLiqDeps, now: number): Promise<LiqHeatmapSnapshot | null> {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const timeoutMs = deps.timeoutMs ?? LIQ_LIVE_FETCH_MS;
   const needBtc = !symbol.startsWith("BTC") && !(deps.btcOiUsd != null && deps.btcOiUsd > 0);
   // Bitget BTC OI is base-coin and needs a BTC mark we don't have here; binance/okx/bybit are already USD.
-  const [bars, btcUsd] = await Promise.all([
+  const [bars, ticker, btcUsd] = await Promise.all([
     loadBars(symbol, fetchImpl, timeoutMs),
+    fetchLiveMark(symbol, fetchImpl, timeoutMs),
     needBtc ? loadVenueOi("BTCUSDT", fetchImpl, timeoutMs, null) : Promise.resolve(null),
   ]);
   if (bars.length < 60) return null;
-  const mark = bars[bars.length - 1].close;
+  const mark = acceptLiveMark(ticker, bars[bars.length - 1].close);
   const usd = await loadVenueOi(symbol, fetchImpl, timeoutMs, mark);
   const oi = oiMap(usd, now);
   if (!Object.values(oi).some((points) => points.length > 0)) return null;
@@ -253,6 +332,7 @@ async function computeUncached(symbol: string, deps: LiveLiqDeps, now: number): 
     bars,
     oi,
     barMs: 3_600_000,
+    markPrice: mark,
     ...(deps.btcOiUsd != null && deps.btcOiUsd > 0 ? { btcOiUsd: deps.btcOiUsd } : {}),
     ...(btcUsd ? { btcOi: oiMap(btcUsd, now) } : {}),
   });
@@ -268,13 +348,23 @@ export async function computeLiveLiqSnapshot(symbol: string, deps: LiveLiqDeps =
   const cache = deps.cache ?? sharedLiveLiqCache();
   const now = (deps.now ?? (() => Date.now()))();
   const hit = cache.values.get(symbol);
-  if (hit && now - hit.at < LIQ_LIVE_TTL_MS) return hit.snapshot;
+  if (hit && now - hit.at < LIQ_LIVE_TTL_MS) {
+    if (now - hit.markAt < LIQ_MARK_TTL_MS) return hit.snapshot;
+    const fetchImpl = deps.fetchImpl ?? fetch;
+    const timeoutMs = deps.timeoutMs ?? LIQ_LIVE_FETCH_MS;
+    const ticker = await fetchLiveMark(symbol, fetchImpl, timeoutMs);
+    hit.markAt = now;
+    if (ticker != null && ticker > 0 && ticker !== hit.snapshot.markPrice) {
+      hit.snapshot = { ...hit.snapshot, mid: ticker, markPrice: ticker };
+    }
+    return hit.snapshot;
+  }
   const pending = cache.inflight.get(symbol);
   if (pending) return pending;
   const run = computeUncached(symbol, deps, now).then((snapshot) => {
     if (snapshot) {
       cache.values.delete(symbol);
-      cache.values.set(symbol, { at: now, snapshot });
+      cache.values.set(symbol, { at: now, markAt: now, snapshot });
       while (cache.values.size > LIQ_LIVE_MAX_CACHED) {
         const oldest = cache.values.keys().next().value;
         if (oldest == null) break;

@@ -105,6 +105,17 @@ body.side-panel-resizing .chart-canvas { pointer-events:none; }
 .chart-alert-button:hover { color:var(--ink); background:var(--panel-2); }
 .chart-stage { min-width:0; position:relative; min-height:0; background:#0b1017; }
 .chart-canvas { position:absolute; inset:0; z-index:1; cursor:inherit; }
+.key-levels { position:absolute; z-index:5; left:12px; bottom:28px; width:220px; max-height:min(280px, 46%); overflow:auto; border:1px solid #3c4b60; border-radius:6px; background:rgba(11,16,23,.94); color:#d5dce6; pointer-events:auto; }
+.key-levels header { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 6px 2px; }
+.key-levels header strong { font:11px var(--font-geist-sans); }
+.key-levels header time { color:#9aa6b8; font:10px var(--font-geist-mono); }
+.key-levels ol { list-style:none; margin:0; padding:0 6px 6px; }
+.key-levels li { display:grid; grid-template-columns:12px 62px minmax(0,1fr) auto; gap:4px; align-items:center; padding:2px 0; font:10px var(--font-geist-mono); }
+.key-levels-mark { grid-template-columns:12px minmax(0,1fr) auto; border-top:1px dashed #5d4c2a; border-bottom:1px dashed #5d4c2a; color:#f2e3b5; }
+.key-levels-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#9aa6b8; }
+.key-levels li[data-key-level="liq-short"], .key-levels li[data-key-level="wall-sell"] { color:#e76770; }
+.key-levels li[data-key-level="liq-long"], .key-levels li[data-key-level="wall-buy"] { color:#53c990; }
+.key-levels li[data-key-level="pain"] { color:#d7c4ff; }
 .chart-stage.drawing-cursor-placement, .chart-stage.drawing-cursor-crosshair { cursor:crosshair; }
 .chart-stage.drawing-cursor-select { cursor:default; }
 .chart-legend { position:absolute; z-index:4; top:12px; left:14px; pointer-events:none; }

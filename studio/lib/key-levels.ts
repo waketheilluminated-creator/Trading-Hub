@@ -1,0 +1,429 @@
+// Key levels (own model). Liquidation intensity is an estimate of positions opened
+// over 24h, not an exchange-reported liquidation amount. H2 heatmap zones are a
+// separate output and are not produced here.
+import { computeMaxPain, isOptionsCurrency, parseDeribitInstrument, type OptionsCurrency } from "./options-oi.ts";
+
+export const KEY_LEVEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const KEY_LEVEL_BIN_PCT = 0.5;
+export const KEY_LEVEL_WALL_BAND = 0.1;
+export const KEY_LEVEL_WALLS_PER_BOOK = 2;
+export const KEY_LEVEL_MAINT_MARGIN = 0.005;
+export const KEY_LEVEL_LEVERAGE_TIERS: readonly { lev: number; weight: number }[] = [
+  { lev: 10, weight: 0.3 },
+  { lev: 25, weight: 0.3 },
+  { lev: 50, weight: 0.25 },
+  { lev: 100, weight: 0.15 },
+];
+export const KEY_LEVELS_POLL_MS = 60_000;
+export const KEY_LEVELS_CACHE_MS = 60_000;
+export const KEY_LEVELS_STORAGE_KEY = "th-key-levels";
+const MAX_INSTRUMENT_OI = 1e7;
+const SETTLEMENT_HOUR_UTC = 8;
+
+export const KEY_LEVELS_METHOD =
+  "Liquidation clusters: for each hour in the last 24h, opened notional is max(0, min(quote volume, (quote volume + ΔOI) / 2)); zero volume uses max(ΔOI, 0). " +
+  "That notional is split 50/50 long/short across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
+  "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels the later price path (through the live mark) has already traded are dropped. " +
+  "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. The cluster is the strongest bin on each side; its price is the intensity-weighted average. " +
+  "Intensity is a model estimate, not an exchange-reported amount. " +
+  "Order walls: the two largest L2 levels within ±10% of mark per venue and market (spot and futures separate). " +
+  "Max pain: Deribit open interest on the nearest expiry that has not reached 08:00 UTC settlement.";
+
+export type ClusterBar = {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  quoteVol: number;
+  oiUsd: number | null;
+};
+
+export type LiqCluster = {
+  side: "long" | "short";
+  price: number;
+  intensityUsd: number;
+  lo: number;
+  hi: number;
+};
+
+export type WallVenue = "binance" | "okx" | "coinbase" | "bitfinex" | "hyperliquid";
+export type WallMarket = "spot" | "futures";
+
+export type WallBook = {
+  venue: WallVenue;
+  market: WallMarket;
+  bids: readonly { price: number; size: number }[];
+  asks: readonly { price: number; size: number }[];
+  contractSize?: number;
+};
+
+export type OrderWallLevel = {
+  side: "buy" | "sell";
+  price: number;
+  notionalUsd: number;
+  venue: WallVenue;
+  market: WallMarket;
+  label: string;
+};
+
+export type MaxPainLevel = {
+  price: number;
+  expiry: string;
+  openInterest: number;
+  currency: OptionsCurrency;
+};
+
+export type KeyLevelIcon = "liq-short" | "liq-long" | "wall-sell" | "wall-buy" | "pain";
+
+export type KeyLevelLadderRow =
+  | { kind: "mark"; price: number; label: string }
+  | { kind: "level"; price: number; icon: KeyLevelIcon; label: string; sizeText: string };
+
+export type KeyLevelsSnapshot = {
+  symbol: string;
+  markPrice: number;
+  asOf: string;
+  clusters: { long: LiqCluster | null; short: LiqCluster | null };
+  maxPain: MaxPainLevel | null;
+  walls: OrderWallLevel[];
+  venuesFailed: string[];
+  method: string;
+};
+
+const VENUE_LABEL: Record<WallVenue, string> = {
+  binance: "Binance",
+  okx: "OKX",
+  coinbase: "Coinbase",
+  bitfinex: "Bitfinex",
+  hyperliquid: "Hyperliquid",
+};
+
+const VENUES = new Set<string>(Object.keys(VENUE_LABEL));
+
+export function parseKeyLevelsSymbol(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const symbol = value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol)) return null;
+  return symbol;
+}
+
+export function keyLevelBase(symbol: string): string {
+  return symbol.endsWith("USDT") ? symbol.slice(0, -4) : symbol;
+}
+
+/** (volume + ΔOI) / 2, capped by volume. With no volume, a positive OI increase is the open. */
+export function openedNotional(quoteVol: number, deltaOi: number): number {
+  const vol = Number.isFinite(quoteVol) && quoteVol > 0 ? quoteVol : 0;
+  const delta = Number.isFinite(deltaOi) ? deltaOi : 0;
+  if (vol === 0) return Math.max(0, delta);
+  return Math.max(0, Math.min(vol, (vol + delta) / 2));
+}
+
+type Level = { side: "long" | "short"; price: number; usd: number };
+
+function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: number, windowMs: number): Level[] {
+  const sorted = bars
+    .filter((bar) => bar && Number.isFinite(bar.time) && Number.isFinite(bar.close) && bar.close > 0)
+    .slice()
+    .sort((a, b) => a.time - b.time);
+  const start = asOf - windowMs;
+  const levels: Level[] = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const bar = sorted[i];
+    if (bar.time < start || bar.time > asOf) continue;
+    const prev = sorted[i - 1];
+    if (!prev || prev.oiUsd == null || bar.oiUsd == null) continue;
+    if (!Number.isFinite(prev.oiUsd) || !Number.isFinite(bar.oiUsd) || prev.oiUsd < 0 || bar.oiUsd < 0) continue;
+    const opened = openedNotional(bar.quoteVol, bar.oiUsd - prev.oiUsd);
+    if (!(opened > 0)) continue;
+    let pathMin = mark;
+    let pathMax = mark;
+    for (let j = i + 1; j < sorted.length; j += 1) {
+      if (Number.isFinite(sorted[j].low)) pathMin = Math.min(pathMin, sorted[j].low);
+      if (Number.isFinite(sorted[j].high)) pathMax = Math.max(pathMax, sorted[j].high);
+    }
+    for (const tier of KEY_LEVEL_LEVERAGE_TIERS) {
+      const usd = opened * 0.5 * tier.weight;
+      if (!(usd > 0) || !(tier.lev > 1)) continue;
+      const longPrice = bar.close * (1 - 1 / tier.lev + KEY_LEVEL_MAINT_MARGIN);
+      const shortPrice = bar.close * (1 + 1 / tier.lev - KEY_LEVEL_MAINT_MARGIN);
+      if (pathMin > longPrice && longPrice < mark && longPrice > 0) levels.push({ side: "long", price: longPrice, usd });
+      if (pathMax < shortPrice && shortPrice > mark) levels.push({ side: "short", price: shortPrice, usd });
+    }
+  }
+  return levels;
+}
+
+function strongest(levels: readonly Level[], side: "long" | "short", mark: number): LiqCluster | null {
+  const step = (mark * KEY_LEVEL_BIN_PCT) / 100;
+  if (!(step > 0)) return null;
+  const bins = new Map<number, { usd: number; mass: number }>();
+  for (const level of levels) {
+    if (level.side !== side || !(level.usd > 0) || !(level.price > 0)) continue;
+    const idx = Math.floor(level.price / step);
+    const bin = bins.get(idx) ?? { usd: 0, mass: 0 };
+    bin.usd += level.usd;
+    bin.mass += level.price * level.usd;
+    bins.set(idx, bin);
+  }
+  let best: { idx: number; usd: number; price: number } | null = null;
+  for (const [idx, bin] of bins) {
+    if (!(bin.usd > 0)) continue;
+    const price = bin.mass / bin.usd;
+    const closer = best != null && bin.usd === best.usd && Math.abs(price - mark) < Math.abs(best.price - mark);
+    if (!best || bin.usd > best.usd || closer) best = { idx, usd: bin.usd, price };
+  }
+  if (!best) return null;
+  return { side, price: best.price, intensityUsd: best.usd, lo: best.idx * step, hi: (best.idx + 1) * step };
+}
+
+export function computeLiquidationClusters(input: {
+  mark: number;
+  asOf: number;
+  series: readonly (readonly ClusterBar[])[];
+  windowMs?: number;
+}): { long: LiqCluster | null; short: LiqCluster | null } {
+  if (!Number.isFinite(input.mark) || !(input.mark > 0) || !Number.isFinite(input.asOf)) return { long: null, short: null };
+  const windowMs = input.windowMs ?? KEY_LEVEL_WINDOW_MS;
+  const levels: Level[] = [];
+  for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs));
+  return { long: strongest(levels, "long", input.mark), short: strongest(levels, "short", input.mark) };
+}
+
+export function wallLabel(venue: WallVenue, market: WallMarket): string {
+  return `${VENUE_LABEL[venue]} ${market}`;
+}
+
+export function selectOrderWalls(books: readonly WallBook[], mark: number): OrderWallLevel[] {
+  if (!Number.isFinite(mark) || !(mark > 0)) return [];
+  const walls: OrderWallLevel[] = [];
+  for (const book of books) {
+    if (!book || !VENUES.has(book.venue)) continue;
+    if (book.market !== "spot" && book.market !== "futures") continue;
+    const multiplier = book.contractSize == null ? 1 : book.contractSize;
+    if (!Number.isFinite(multiplier) || !(multiplier > 0)) continue;
+    const candidates: OrderWallLevel[] = [];
+    const consider = (rows: readonly { price: number; size: number }[] | undefined, side: "buy" | "sell") => {
+      for (const row of rows ?? []) {
+        if (!row || !Number.isFinite(row.price) || !Number.isFinite(row.size) || !(row.price > 0) || !(row.size > 0)) continue;
+        if (Math.abs(row.price - mark) / mark > KEY_LEVEL_WALL_BAND) continue;
+        const notionalUsd = row.price * row.size * multiplier;
+        if (!(notionalUsd > 0)) continue;
+        candidates.push({
+          side,
+          price: row.price,
+          notionalUsd,
+          venue: book.venue,
+          market: book.market,
+          label: wallLabel(book.venue, book.market),
+        });
+      }
+    };
+    consider(book.bids, "buy");
+    consider(book.asks, "sell");
+    candidates.sort((a, b) => b.notionalUsd - a.notionalUsd);
+    walls.push(...candidates.slice(0, KEY_LEVEL_WALLS_PER_BOOK));
+  }
+  return walls;
+}
+
+function readOi(value: unknown): number | null {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number) || number <= 0 || number > MAX_INSTRUMENT_OI) return null;
+  return number;
+}
+
+function settlementMs(expiry: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiry);
+  if (!match) return null;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), SETTLEMENT_HOUR_UTC, 0, 0);
+}
+
+export function nearestExpiryMaxPain(input: {
+  currency: OptionsCurrency;
+  rows: readonly unknown[];
+  now: Date;
+}): MaxPainLevel | null {
+  if (!isOptionsCurrency(input.currency)) return null;
+  const grouped = new Map<string, Map<number, { strike: number; callOi: number; putOi: number }>>();
+  for (const raw of input.rows) {
+    if (!raw || typeof raw !== "object") continue;
+    const record = raw as { instrument_name?: unknown; open_interest?: unknown };
+    const parsed = parseDeribitInstrument(record.instrument_name);
+    if (!parsed || parsed.currency !== input.currency) continue;
+    const oi = readOi(record.open_interest);
+    if (oi == null) continue;
+    let strikes = grouped.get(parsed.expiry);
+    if (!strikes) {
+      strikes = new Map();
+      grouped.set(parsed.expiry, strikes);
+    }
+    const bucket = strikes.get(parsed.strike) ?? { strike: parsed.strike, callOi: 0, putOi: 0 };
+    if (parsed.type === "C") bucket.callOi += oi;
+    else bucket.putOi += oi;
+    strikes.set(parsed.strike, bucket);
+  }
+  const nowMs = input.now.getTime();
+  const upcoming = [...grouped.keys()]
+    .filter((expiry) => {
+      const settle = settlementMs(expiry);
+      return settle != null && nowMs < settle;
+    })
+    .sort((a, b) => a.localeCompare(b));
+  const expiry = upcoming[0];
+  if (!expiry) return null;
+  const strikes = [...(grouped.get(expiry)?.values() ?? [])];
+  const price = computeMaxPain(strikes);
+  if (price == null) return null;
+  const openInterest = strikes.reduce((sum, row) => sum + row.callOi + row.putOi, 0);
+  if (!(openInterest > 0)) return null;
+  return { price, expiry, openInterest, currency: input.currency };
+}
+
+export function formatKeyLevelUsd(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(1)}B`;
+  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(1)}K`;
+  return `${sign}$${abs.toFixed(0)}`;
+}
+
+function formatOi(value: number): string {
+  if (value >= 1000) return `${(value / 1000).toFixed(1)}K`;
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+}
+
+export function buildKeyLevelLadder(input: {
+  markPrice: number;
+  clusters: { long: LiqCluster | null; short: LiqCluster | null };
+  maxPain: MaxPainLevel | null;
+  walls: readonly OrderWallLevel[];
+}): KeyLevelLadderRow[] {
+  const levels: KeyLevelLadderRow[] = [];
+  if (input.clusters.short && input.clusters.short.price > 0) {
+    levels.push({
+      kind: "level",
+      price: input.clusters.short.price,
+      icon: "liq-short",
+      label: "Short liq",
+      sizeText: formatKeyLevelUsd(input.clusters.short.intensityUsd),
+    });
+  }
+  if (input.clusters.long && input.clusters.long.price > 0) {
+    levels.push({
+      kind: "level",
+      price: input.clusters.long.price,
+      icon: "liq-long",
+      label: "Long liq",
+      sizeText: formatKeyLevelUsd(input.clusters.long.intensityUsd),
+    });
+  }
+  if (input.maxPain && input.maxPain.price > 0) {
+    levels.push({
+      kind: "level",
+      price: input.maxPain.price,
+      icon: "pain",
+      label: `Max pain ${input.maxPain.expiry}`,
+      sizeText: `${formatOi(input.maxPain.openInterest)} ${input.maxPain.currency}`,
+    });
+  }
+  for (const wall of input.walls) {
+    if (!(wall.price > 0)) continue;
+    levels.push({
+      kind: "level",
+      price: wall.price,
+      icon: wall.side === "sell" ? "wall-sell" : "wall-buy",
+      label: wall.label,
+      sizeText: formatKeyLevelUsd(wall.notionalUsd),
+    });
+  }
+  levels.sort((a, b) => b.price - a.price);
+  const rows: KeyLevelLadderRow[] = [];
+  let marked = false;
+  const markOk = Number.isFinite(input.markPrice) && input.markPrice > 0;
+  for (const level of levels) {
+    if (markOk && !marked && level.price < input.markPrice) {
+      rows.push({ kind: "mark", price: input.markPrice, label: "Price" });
+      marked = true;
+    }
+    rows.push(level);
+  }
+  if (markOk && !marked) rows.push({ kind: "mark", price: input.markPrice, label: "Price" });
+  return rows;
+}
+
+function finitePrice(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function parseCluster(value: unknown, side: "long" | "short"): LiqCluster | null {
+  if (value == null) return null;
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const price = finitePrice(row.price);
+  const lo = finitePrice(row.lo);
+  const hi = finitePrice(row.hi);
+  const intensityUsd = typeof row.intensityUsd === "number" && Number.isFinite(row.intensityUsd) && row.intensityUsd >= 0 ? row.intensityUsd : null;
+  if (price == null || lo == null || hi == null || intensityUsd == null || hi < lo) return null;
+  if (row.side !== side) return null;
+  return { side, price, intensityUsd, lo, hi };
+}
+
+function parseWall(value: unknown): OrderWallLevel | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  if (row.side !== "buy" && row.side !== "sell") return null;
+  if (row.market !== "spot" && row.market !== "futures") return null;
+  if (typeof row.venue !== "string" || !VENUES.has(row.venue)) return null;
+  if (typeof row.label !== "string" || row.label.length > 40 || /https?:|<|>/.test(row.label)) return null;
+  const price = finitePrice(row.price);
+  const notionalUsd = typeof row.notionalUsd === "number" && Number.isFinite(row.notionalUsd) && row.notionalUsd > 0 ? row.notionalUsd : null;
+  if (price == null || notionalUsd == null) return null;
+  const venue = row.venue as WallVenue;
+  return { side: row.side, price, notionalUsd, venue, market: row.market, label: row.label };
+}
+
+function parseMaxPain(value: unknown): MaxPainLevel | null {
+  if (value == null) return null;
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  if (!isOptionsCurrency(row.currency)) return null;
+  if (typeof row.expiry !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.expiry)) return null;
+  const price = finitePrice(row.price);
+  const openInterest = typeof row.openInterest === "number" && Number.isFinite(row.openInterest) && row.openInterest > 0 ? row.openInterest : null;
+  if (price == null || openInterest == null) return null;
+  return { price, expiry: row.expiry, openInterest, currency: row.currency };
+}
+
+export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const symbol = parseKeyLevelsSymbol(row.symbol);
+  const markPrice = finitePrice(row.markPrice);
+  if (!symbol || markPrice == null) return null;
+  if (typeof row.asOf !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(row.asOf)) return null;
+  if (typeof row.method !== "string" || row.method.length > 2000 || /https?:|<|>/.test(row.method)) return null;
+  const clusters = row.clusters;
+  if (!clusters || typeof clusters !== "object") return null;
+  const long = parseCluster((clusters as { long?: unknown }).long, "long");
+  const short = parseCluster((clusters as { short?: unknown }).short, "short");
+  if ((clusters as { long?: unknown }).long != null && !long) return null;
+  if ((clusters as { short?: unknown }).short != null && !short) return null;
+  const maxPain = parseMaxPain(row.maxPain);
+  if (row.maxPain != null && !maxPain) return null;
+  if (!Array.isArray(row.walls) || !Array.isArray(row.venuesFailed)) return null;
+  const walls: OrderWallLevel[] = [];
+  for (const item of row.walls.slice(0, 20)) {
+    const wall = parseWall(item);
+    if (wall) walls.push(wall);
+  }
+  const venuesFailed: string[] = [];
+  for (const name of row.venuesFailed.slice(0, 16)) {
+    if (typeof name === "string" && /^[a-z0-9-]{1,32}$/.test(name) && !venuesFailed.includes(name)) venuesFailed.push(name);
+  }
+  return { symbol, markPrice, asOf: row.asOf, clusters: { long, short }, maxPain, walls, venuesFailed, method: row.method };
+}

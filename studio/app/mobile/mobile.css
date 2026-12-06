@@ -18,6 +18,7 @@
 .m-up { color: #089981; font-size: 13px; }
 .m-down { color: #f23645; font-size: 13px; }
 .m-stage { position: relative; flex: 1; min-height: 0; min-width: 0; background: var(--bg); }
+.m-stage .key-levels { left: 8px; bottom: 8px; width: min(200px, 72%); max-height: 42%; }
 .m-chart { position: absolute; inset: 0; touch-action: none; }
 .m-chart[data-hidden="true"] { visibility: hidden; }
 .m-tools { position: absolute; z-index: 4; top: 8px; left: 8px; display: flex; flex-direction: column; gap: 1px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--panel) 94%, transparent); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.12); }
