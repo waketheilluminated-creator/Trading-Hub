@@ -6,7 +6,8 @@ import {
   KEY_LEVEL_LEVERAGE_TIERS,
   KEY_LEVEL_MAINT_MARGIN,
   KEY_LEVEL_WALL_BAND,
-  KEY_LEVEL_WALLS_PER_BOOK,
+  KEY_LEVEL_WALL_BUCKET_PCT,
+  KEY_LEVEL_WALLS_PER_SIDE,
   KEY_LEVEL_WINDOW_MS,
   buildKeyLevelLadder,
   computeLiquidationClusters,
@@ -15,7 +16,23 @@ import {
   parseKeyLevelsSymbol,
   selectOrderWalls,
 } from "../lib/key-levels.ts";
-import { loadKeyLevels } from "../lib/key-levels-live.ts";
+import {
+  BITFINEX_BOOK_LEN,
+  BITFINEX_BOOK_PRECISION,
+  HYPERLIQUID_NSIG_FIGS,
+  OKX_BOOK_FULL_LIMIT,
+  binanceFuturesDepthPath,
+  binanceSpotDepthPath,
+  bitfinexBookUrl,
+  hyperliquidBookBody,
+  loadKeyLevels,
+  okxFullBookUrl,
+  parseBinanceDepthBook,
+  parseBitfinexDepthBook,
+  parseCoinbaseDepthBook,
+  parseHyperliquidDepthBook,
+  parseOkxDepthBook,
+} from "../lib/key-levels-live.ts";
 import { REPLAY_LEVERAGE_TIERS, REPLAY_MAINT_MARGIN, longLiqPrice, shortLiqPrice } from "../lib/replay/liq-replay.ts";
 
 const AS_OF = Date.UTC(2026, 11, 6, 4, 30, 0);
@@ -69,6 +86,13 @@ test("24h clusters use 0.5% bins, the H2 leverage mix, and ignore bars outside t
   assert.equal(clusters.short.intensityUsd, tierUsd(0.3));
   assert.ok(Math.abs(clusters.long.price - longLiqPrice(entry, 25)) < 1e-6);
   assert.ok(Math.abs(clusters.short.price - shortLiqPrice(entry, 25)) < 1e-6);
+  assert.equal(clusters.shortTop.length, 3);
+  assert.equal(clusters.longTop.length, 3);
+  assert.equal(clusters.shortTop[0].price, clusters.short.price);
+  assert.ok(clusters.shortTop[0].intensityUsd >= clusters.shortTop[1].intensityUsd);
+  assert.ok(clusters.shortTop[1].intensityUsd >= clusters.shortTop[2].intensityUsd);
+  assert.ok(clusters.shortTop.every((row) => row.hi > row.lo));
+  assert.ok(Math.abs(clusters.shortTop[2].price - shortLiqPrice(entry, 50)) < 1e-6);
   assert.ok(clusters.long.hi - clusters.long.lo <= 100 * 0.005 + 1e-9);
   const doubled = computeLiquidationClusters({
     mark: 100,
@@ -97,13 +121,19 @@ test("a price path that already traded through a liquidation removes that level"
 });
 
 test("empty or non-positive marks produce no clusters", () => {
-  assert.deepEqual(computeLiquidationClusters({ mark: 0, asOf: AS_OF, series: [] }), { long: null, short: null });
-  assert.deepEqual(computeLiquidationClusters({ mark: Number.NaN, asOf: AS_OF, series: [[bar(1, { quoteVol: 10, oiUsd: 10 })]] }), { long: null, short: null });
+  for (const mark of [0, Number.NaN]) {
+    const empty = computeLiquidationClusters({ mark, asOf: AS_OF, series: mark ? [[bar(1, { quoteVol: 10, oiUsd: 10 })]] : [] });
+    assert.equal(empty.long, null);
+    assert.equal(empty.short, null);
+    assert.deepEqual(empty.longTop, []);
+    assert.deepEqual(empty.shortTop, []);
+  }
 });
 
-test("order walls keep the two largest levels within ±10% per venue and market", () => {
+test("order walls bucket adjacent ticks at 0.1% and keep the top 2 per side", () => {
   assert.equal(KEY_LEVEL_WALL_BAND, 0.1);
-  assert.equal(KEY_LEVEL_WALLS_PER_BOOK, 2);
+  assert.equal(KEY_LEVEL_WALL_BUCKET_PCT, 0.1);
+  assert.equal(KEY_LEVEL_WALLS_PER_SIDE, 2);
   const walls = selectOrderWalls([
     {
       venue: "binance",
@@ -131,8 +161,13 @@ test("order walls keep the two largest levels within ±10% per venue and market"
     { venue: "okx", market: "futures", contractSize: 0, bids: [{ price: 100, size: 5 }], asks: [] },
   ], 100);
   const spot = walls.filter((wall) => wall.venue === "binance" && wall.market === "spot");
-  assert.equal(spot.length, 2);
-  assert.deepEqual(spot.map((wall) => wall.notionalUsd).sort((a, b) => b - a), [108 * 20, 91 * 10]);
+  const sells = spot.filter((wall) => wall.side === "sell");
+  const buys = spot.filter((wall) => wall.side === "buy");
+  assert.equal(sells.length, 2);
+  assert.equal(buys.length, 1);
+  assert.deepEqual(sells.map((wall) => wall.notionalUsd), [108 * 20, 110]);
+  assert.equal(buys[0].notionalUsd, 91 * 10);
+  assert.equal(spot.some((wall) => wall.price === 107 || wall.price === 111 || wall.price === 89), false);
   assert.equal(spot.find((wall) => wall.price === 108).side, "sell");
   assert.equal(spot.find((wall) => wall.price === 108).label, "Binance spot");
   assert.equal(spot.find((wall) => wall.price === 91).side, "buy");
@@ -143,6 +178,33 @@ test("order walls keep the two largest levels within ±10% per venue and market"
   assert.equal(walls.some((wall) => wall.venue === "okx"), false);
   assert.equal(selectOrderWalls([], 100).length, 0);
   assert.equal(selectOrderWalls([{ venue: "coinbase", market: "spot", bids: [{ price: 100, size: 1 }], asks: [] }], 0).length, 0);
+  const merged = selectOrderWalls([{
+    venue: "okx",
+    market: "spot",
+    bids: [
+      { price: 10000, size: 1 },
+      { price: 10002, size: 1 },
+      { price: 9800, size: 10 },
+      { price: 9700, size: 1 },
+      { price: 8000, size: 100 },
+    ],
+    asks: [
+      { price: 10100, size: 3 },
+      { price: 10200, size: 1 },
+      { price: 10300, size: 1 },
+      { price: 12000, size: 50 },
+    ],
+  }], 10000);
+  const mergedBuys = merged.filter((wall) => wall.side === "buy");
+  const mergedSells = merged.filter((wall) => wall.side === "sell");
+  assert.equal(mergedBuys.length, 2);
+  assert.equal(mergedSells.length, 2);
+  assert.equal(mergedBuys[0].notionalUsd, 98000);
+  assert.ok(Math.abs(mergedBuys[1].notionalUsd - (10000 + 10002)) < 1e-6);
+  assert.ok(mergedBuys[1].price > 10000 && mergedBuys[1].price < 10002);
+  assert.equal(mergedSells[0].notionalUsd, 30300);
+  assert.equal(mergedSells[1].notionalUsd, 10300);
+  assert.equal(merged.some((wall) => wall.price === 8000 || wall.price === 12000 || wall.price === 9700 || wall.price === 10200), false);
 });
 
 test("max pain is the nearest unexpired Deribit expiry, not the largest book", () => {
@@ -257,6 +319,94 @@ test("live key levels fall through a 451 on fapi and cache the assembled snapsho
   assert.equal(calls.length, callsAfter);
   assert.equal(calls.some((url) => url.startsWith("https://www.binance.com/fapi/v1/depth")), true);
   assert.equal(calls.some((url) => url.startsWith("https://fapi.binance.com/fapi/v1/depth")), true);
+});
+
+test("each venue book parser reads its public payload and ignores junk rows", () => {
+  assert.deepEqual(parseBinanceDepthBook({ bids: [["40000", "2"]], asks: [["41000", "1"], ["bad", "x"]] }), {
+    bids: [{ price: 40000, size: 2 }],
+    asks: [{ price: 41000, size: 1 }],
+  });
+  assert.equal(parseBinanceDepthBook({ code: -1121 }), null);
+  const okx = parseOkxDepthBook({ code: "0", data: [{ bids: [["100", "3", "2"]], asks: [["101", "4", "0", "9"]] }] });
+  assert.deepEqual(okx, { bids: [{ price: 100, size: 3 }], asks: [{ price: 101, size: 4 }] });
+  assert.equal(parseOkxDepthBook({ code: "51001", data: [] }), null);
+  const finex = parseBitfinexDepthBook([[44000, 2, 1.5], [45000, 1, -0.25], [1, 0, 0]]);
+  assert.deepEqual(finex, { bids: [{ price: 44000, size: 1.5 }], asks: [{ price: 45000, size: 0.25 }] });
+  assert.equal(parseBitfinexDepthBook({ error: "len" }), null);
+  const hl = parseHyperliquidDepthBook({ levels: [[{ px: "43000", sz: "2", n: 1 }], [{ px: "45000", sz: "0.5", n: 1 }, { px: "0", sz: "1" }]] });
+  assert.deepEqual(hl, { bids: [{ price: 43000, size: 2 }], asks: [{ price: 45000, size: 0.5 }] });
+  assert.equal(parseHyperliquidDepthBook({ coin: "BTC" }), null);
+  assert.deepEqual(parseCoinbaseDepthBook({ bids: [["40000", "1.2", 3]], asks: [["40100", "0.4", 1]] }), {
+    bids: [{ price: 40000, size: 1.2 }],
+    asks: [{ price: 40100, size: 0.4 }],
+  });
+});
+
+test("depth requests use the deepest public book that can reach away from the touch", () => {
+  assert.equal(binanceFuturesDepthPath("BTCUSDT"), "/fapi/v1/depth?symbol=BTCUSDT&limit=1000");
+  assert.equal(binanceSpotDepthPath("ETHUSDT"), "/api/v3/depth?symbol=ETHUSDT&limit=5000");
+  assert.equal(okxFullBookUrl("SOL-USDT-SWAP"), `https://www.okx.com/api/v5/market/books-full?instId=SOL-USDT-SWAP&sz=${OKX_BOOK_FULL_LIMIT}`);
+  assert.equal(OKX_BOOK_FULL_LIMIT, 5000);
+  assert.equal(bitfinexBookUrl("BTC"), `https://api-pub.bitfinex.com/v2/book/tBTCUSD/${BITFINEX_BOOK_PRECISION}?len=${BITFINEX_BOOK_LEN}`);
+  assert.equal(BITFINEX_BOOK_PRECISION, "P2");
+  assert.equal(BITFINEX_BOOK_LEN, 250);
+  const body = JSON.parse(hyperliquidBookBody("ETH"));
+  assert.equal(body.type, "l2Book");
+  assert.equal(body.coin, "ETH");
+  assert.equal(body.nSigFigs, HYPERLIQUID_NSIG_FIGS);
+  assert.equal(HYPERLIQUID_NSIG_FIGS, 2);
+  assert.doesNotMatch(bitfinexBookUrl("BTC"), /P0/);
+});
+
+test("ETH keeps max pain and SOL skips Deribit without dropping clusters or walls", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    calls.push(init?.method === "POST" ? `${href} ${init.body}` : href);
+    if (href.startsWith("https://fapi.binance.com/") || href.startsWith("https://api.binance.com/")) return new Response("restricted location", { status: 451 });
+    const symbol = href.includes("ETHUSDT") || href.includes("ETH-USDT") || href.includes("tETHUSD") || href.includes("ETH-USD") || href.includes("currency=ETH") ? "ETHUSDT" : "SOLUSDT";
+    const price = symbol === "ETHUSDT" ? 2500 : 150;
+    if (href.includes("/premiumIndex")) return json({ markPrice: String(price) });
+    if (href.includes("/klines") || href.includes("/market/candles")) return json(hourly(30, price));
+    if (href.includes("openInterestHist")) return json(oiHist(30, 1e9));
+    if (href.includes("open-interest-history")) return json({ code: "0", data: [] });
+    if (href.includes("/depth") || href.includes("books-full") || href.includes("/market/books?")) {
+      return json(href.includes("books") ? { code: "0", data: [{ bids: [[String(price * 0.95), "10", "2"]], asks: [[String(price * 1.05), "4", "1"]] }] } : { bids: [[String(price * 0.95), "3"]], asks: [[String(price * 1.04), "2"]] });
+    }
+    if (href.includes("instruments")) return json({ code: "0", data: [{ ctVal: "0.1" }] });
+    if (href.includes("bitfinex")) return json([[price * 0.96, 1, 8], [price * 1.06, 1, -3]]);
+    if (href.includes("coinbase")) return json({ bids: [[String(price * 0.9), "5", 1]], asks: [[String(price * 1.08), "1", 1]] });
+    if (init?.method === "POST") return json({ levels: [[{ px: String(price * 0.92), sz: "6" }], [{ px: String(price * 1.07), sz: "2" }]] });
+    if (href.includes("deribit.com") && href.includes("currency=ETH")) {
+      return json({ result: [
+        { instrument_name: "ETH-7DEC26-2500-C", open_interest: 4 },
+        { instrument_name: "ETH-7DEC26-2500-P", open_interest: 6 },
+      ] });
+    }
+    if (href.includes("deribit.com")) return json({ result: [] });
+    return new Response("missing", { status: 404 });
+  };
+  const eth = await loadKeyLevels("ETHUSDT", { fetchImpl, now: () => AS_OF, cache: new Map() });
+  const sol = await loadKeyLevels("SOLUSDT", { fetchImpl, now: () => AS_OF, cache: new Map() });
+  assert.ok(eth?.clusters.long && eth.clusters.long.price < eth.markPrice);
+  assert.ok(eth?.clusters.short && eth.clusters.short.price > eth.markPrice);
+  assert.ok(eth.clusters.longTop.length >= 1 && eth.clusters.longTop.length <= 3);
+  assert.equal(eth.maxPain?.currency, "ETH");
+  assert.equal(eth.maxPain?.expiry, "2026-12-07");
+  assert.ok(eth.walls.some((wall) => wall.venue === "binance" && wall.market === "futures"));
+  assert.ok(eth.walls.some((wall) => wall.venue === "okx"));
+  assert.ok(sol?.clusters.long && sol.clusters.short);
+  assert.equal(sol.maxPain, null);
+  assert.ok(sol.walls.length > 0);
+  assert.equal(calls.some((url) => url.includes("deribit.com") && url.includes("currency=ETH")), true);
+  assert.equal(calls.some((url) => url.includes("deribit.com") && url.includes("SOL")), false);
+  assert.equal(calls.some((url) => url.includes("currency=SOL")), false);
+  assert.equal(calls.some((url) => url.includes("books-full") && url.includes("ETH-USDT-SWAP") && url.includes("sz=5000")), true);
+  assert.equal(calls.some((url) => url.includes("books-full") && url.includes("SOL-USDT-SWAP")), true);
+  assert.equal(calls.some((url) => url.includes("/book/tETHUSD/P2?len=250")), true);
+  assert.equal(calls.some((url) => url.includes("l2Book") && url.includes("\"nSigFigs\":2") && url.includes("ETH")), true);
+  assert.equal(calls.some((url) => url.includes("limit=1000") && url.includes("ETHUSDT")), true);
+  assert.equal(calls.some((url) => url.includes("limit=5000") && url.includes("ETHUSDT")), true);
 });
 
 test("key levels route, toggle, and ladder stay off the chart scale", () => {

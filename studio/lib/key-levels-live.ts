@@ -2,8 +2,10 @@
  * Assemble key levels from public exchange data. No CoinGlass calls.
  * Binance futures (fapi) is often HTTP 451 from Vercel fra1; try it, then www.binance.com.
  * Books, OI history, and the options summary are cached together so a one-minute poll is cheap.
- * Public L2 snapshots are top-N: Binance futures 1000, spot 5000, OKX 400, Bitfinex 100,
- * Hyperliquid about 20. A resting order farther than that book reaches is not visible.
+ * Depth: Binance futures limit 1000 (no coarser public book), spot limit 5000,
+ * OKX books-full sz 5000 (falls back to books sz 400), Bitfinex aggregated P2 len 250
+ * (falls back to 100), Hyperliquid l2Book nSigFigs 2. nSigFigs 3 and 4 still return
+ * only 20 levels and stay inside about 5% of BTC; 2 is what reaches ±10%.
  * Coinbase level 2 is the full aggregated book.
  */
 import { fetchLiveMark } from "./liq-live.ts";
@@ -27,6 +29,10 @@ import { isOptionsCurrency } from "./options-oi.ts";
 import { toOkxSpotInstId, toOkxSwapInstId } from "./market-venues.ts";
 
 export const KEY_LEVELS_FETCH_MS = 2_500;
+export const OKX_BOOK_FULL_LIMIT = 5000;
+export const BITFINEX_BOOK_PRECISION = "P2";
+export const BITFINEX_BOOK_LEN = 250;
+export const HYPERLIQUID_NSIG_FIGS = 2;
 const HOUR = 3_600_000;
 const BARS = 30;
 const BINANCE_FAPI_HOSTS = ["https://fapi.binance.com", "https://www.binance.com"] as const;
@@ -162,6 +168,30 @@ function attachOi(bars: ClusterBar[], oi: readonly { time: number; oiUsd: number
   return bars.map((bar) => ({ ...bar, oiUsd: byHour.get(Math.floor(bar.time / HOUR)) ?? null }));
 }
 
+export function binanceFuturesDepthPath(symbol: string): string {
+  return `/fapi/v1/depth?symbol=${symbol}&limit=1000`;
+}
+
+export function binanceSpotDepthPath(symbol: string): string {
+  return `/api/v3/depth?symbol=${symbol}&limit=5000`;
+}
+
+export function okxFullBookUrl(instId: string): string {
+  return `https://www.okx.com/api/v5/market/books-full?instId=${encodeURIComponent(instId)}&sz=${OKX_BOOK_FULL_LIMIT}`;
+}
+
+function okxShallowBookUrl(instId: string): string {
+  return `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(instId)}&sz=400`;
+}
+
+export function bitfinexBookUrl(base: string, len = BITFINEX_BOOK_LEN): string {
+  return `https://api-pub.bitfinex.com/v2/book/t${base}USD/${BITFINEX_BOOK_PRECISION}?len=${len}`;
+}
+
+export function hyperliquidBookBody(base: string): string {
+  return JSON.stringify({ type: "l2Book", coin: base, nSigFigs: HYPERLIQUID_NSIG_FIGS });
+}
+
 function pairLevels(rows: unknown, multiplier = 1): { price: number; size: number }[] {
   if (!Array.isArray(rows)) return [];
   const out: { price: number; size: number }[] = [];
@@ -175,13 +205,26 @@ function pairLevels(rows: unknown, multiplier = 1): { price: number; size: numbe
   return out;
 }
 
-function bookFromPairs(bids: unknown, asks: unknown): { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] } | null {
+type DepthBook = { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] };
+
+function bookFromPairs(bids: unknown, asks: unknown): DepthBook | null {
   if (!Array.isArray(bids) && !Array.isArray(asks)) return null;
   return { bids: pairLevels(bids), asks: pairLevels(asks) };
 }
 
-function okxBook(payload: unknown): { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] } | null {
-  if (!payload || typeof payload !== "object" || String((payload as { code?: unknown }).code ?? "0") !== "0") return null;
+export function parseBinanceDepthBook(payload: unknown): DepthBook | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  return bookFromPairs((payload as { bids?: unknown }).bids, (payload as { asks?: unknown }).asks);
+}
+
+export function parseCoinbaseDepthBook(payload: unknown): DepthBook | null {
+  return parseBinanceDepthBook(payload);
+}
+
+export function parseOkxDepthBook(payload: unknown): DepthBook | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const code = (payload as { code?: unknown }).code;
+  if (code != null && String(code) !== "0") return null;
   const row = Array.isArray((payload as { data?: unknown }).data) ? (payload as { data: { bids?: unknown; asks?: unknown }[] }).data[0] : null;
   if (!row) return null;
   return bookFromPairs(row.bids, row.asks);
@@ -194,7 +237,7 @@ function readCtVal(payload: unknown): number | null {
   return ctVal != null && ctVal > 0 ? ctVal : null;
 }
 
-function bitfinexBook(payload: unknown): { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] } | null {
+export function parseBitfinexDepthBook(payload: unknown): DepthBook | null {
   if (!Array.isArray(payload)) return null;
   const bids: { price: number; size: number }[] = [];
   const asks: { price: number; size: number }[] = [];
@@ -208,7 +251,7 @@ function bitfinexBook(payload: unknown): { bids: { price: number; size: number }
   return { bids, asks };
 }
 
-function hyperliquidBook(payload: unknown): { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] } | null {
+export function parseHyperliquidDepthBook(payload: unknown): DepthBook | null {
   const levels = payload && typeof payload === "object" ? (payload as { levels?: unknown }).levels : null;
   if (!Array.isArray(levels) || levels.length < 2) return null;
   const side = (rows: unknown) => {
@@ -224,6 +267,22 @@ function hyperliquidBook(payload: unknown): { bids: { price: number; size: numbe
     return out;
   };
   return { bids: side(levels[0]), asks: side(levels[1]) };
+}
+
+async function loadOkxBook(fetchImpl: FetchLike, instId: string, timeoutMs: number): Promise<DepthBook | null> {
+  const full = await readJson(fetchImpl, okxFullBookUrl(instId), timeoutMs);
+  const parsed = full.status === 200 ? parseOkxDepthBook(full.body) : null;
+  if (parsed && parsed.bids.length + parsed.asks.length > 0) return parsed;
+  const shallow = await readJson(fetchImpl, okxShallowBookUrl(instId), timeoutMs);
+  return shallow.status === 200 ? parseOkxDepthBook(shallow.body) : null;
+}
+
+async function loadBitfinexBook(fetchImpl: FetchLike, base: string, timeoutMs: number): Promise<DepthBook | null> {
+  const primary = await readJson(fetchImpl, bitfinexBookUrl(base), timeoutMs);
+  const parsed = primary.status === 200 ? parseBitfinexDepthBook(primary.body) : null;
+  if (parsed && parsed.bids.length + parsed.asks.length > 0) return parsed;
+  const fallback = await readJson(fetchImpl, bitfinexBookUrl(base, 100), timeoutMs);
+  return fallback.status === 200 ? parseBitfinexDepthBook(fallback.body) : null;
 }
 
 function pushBook(
@@ -271,14 +330,14 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     firstHost(fetchImpl, BINANCE_FAPI_HOSTS, `/futures/data/openInterestHist?symbol=${symbol}&period=1h&limit=${BARS}`, timeoutMs),
     readJson(fetchImpl, `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(swap)}&bar=1H&limit=${BARS}`, timeoutMs),
     readJson(fetchImpl, `https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=${encodeURIComponent(swap)}&period=1H`, timeoutMs),
-    firstHost(fetchImpl, BINANCE_FAPI_HOSTS, `/fapi/v1/depth?symbol=${symbol}&limit=1000`, timeoutMs),
-    firstHost(fetchImpl, BINANCE_SPOT_HOSTS, `/api/v3/depth?symbol=${symbol}&limit=5000`, timeoutMs),
-    readJson(fetchImpl, `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(swap)}&sz=400`, timeoutMs),
-    readJson(fetchImpl, `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(spot)}&sz=400`, timeoutMs),
+    firstHost(fetchImpl, BINANCE_FAPI_HOSTS, binanceFuturesDepthPath(symbol), timeoutMs),
+    firstHost(fetchImpl, BINANCE_SPOT_HOSTS, binanceSpotDepthPath(symbol), timeoutMs),
+    loadOkxBook(fetchImpl, swap, timeoutMs),
+    loadOkxBook(fetchImpl, spot, timeoutMs),
     readJson(fetchImpl, `https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=${encodeURIComponent(swap)}`, timeoutMs),
     readJson(fetchImpl, `https://api.exchange.coinbase.com/products/${encodeURIComponent(`${base}-USD`)}/book?level=2`, timeoutMs),
-    readJson(fetchImpl, `https://api-pub.bitfinex.com/v2/book/t${base}USD/P0?len=100`, timeoutMs),
-    readJson(fetchImpl, "https://api.hyperliquid.xyz/info", timeoutMs, { method: "POST", body: JSON.stringify({ type: "l2Book", coin: base }) }),
+    loadBitfinexBook(fetchImpl, base, timeoutMs),
+    readJson(fetchImpl, "https://api.hyperliquid.xyz/info", timeoutMs, { method: "POST", body: hyperliquidBookBody(base) }),
     currency
       ? readJson(fetchImpl, `https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=${currency}&kind=option`, timeoutMs, { redirect: "manual" })
       : Promise.resolve(null),
@@ -295,24 +354,16 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
 
   const books: WallBook[] = [];
   const venuesFailed: string[] = [];
-  const futuresDepth = bookFromPairs(
-    (binanceFuturesDepth as { bids?: unknown; asks?: unknown } | null)?.bids,
-    (binanceFuturesDepth as { bids?: unknown; asks?: unknown } | null)?.asks,
-  );
-  const spotDepth = bookFromPairs(
-    (binanceSpotDepth as { bids?: unknown; asks?: unknown } | null)?.bids,
-    (binanceSpotDepth as { bids?: unknown; asks?: unknown } | null)?.asks,
-  );
-  pushBook(books, venuesFailed, "binance", "futures", futuresDepth, "binance-futures");
-  pushBook(books, venuesFailed, "binance", "spot", spotDepth, "binance-spot");
+  pushBook(books, venuesFailed, "binance", "futures", parseBinanceDepthBook(binanceFuturesDepth), "binance-futures");
+  pushBook(books, venuesFailed, "binance", "spot", parseBinanceDepthBook(binanceSpotDepth), "binance-spot");
   const ctVal = okxSpec.status === 200 ? readCtVal(okxSpec.body) : null;
   if (ctVal == null) venuesFailed.push("okx-futures");
-  else pushBook(books, venuesFailed, "okx", "futures", okxSwapBook.status === 200 ? okxBook(okxSwapBook.body) : null, "okx-futures", ctVal);
-  pushBook(books, venuesFailed, "okx", "spot", okxSpotBook.status === 200 ? okxBook(okxSpotBook.body) : null, "okx-spot");
-  const coinbase = coinbaseBook.status === 200 ? bookFromPairs((coinbaseBook.body as { bids?: unknown })?.bids, (coinbaseBook.body as { asks?: unknown })?.asks) : null;
+  else pushBook(books, venuesFailed, "okx", "futures", okxSwapBook, "okx-futures", ctVal);
+  pushBook(books, venuesFailed, "okx", "spot", okxSpotBook, "okx-spot");
+  const coinbase = coinbaseBook.status === 200 ? parseCoinbaseDepthBook(coinbaseBook.body) : null;
   pushBook(books, venuesFailed, "coinbase", "spot", coinbase, "coinbase");
-  pushBook(books, venuesFailed, "bitfinex", "spot", bitfinexBookRaw.status === 200 ? bitfinexBook(bitfinexBookRaw.body) : null, "bitfinex");
-  pushBook(books, venuesFailed, "hyperliquid", "futures", hyperliquidRaw.status === 200 ? hyperliquidBook(hyperliquidRaw.body) : null, "hyperliquid");
+  pushBook(books, venuesFailed, "bitfinex", "spot", bitfinexBookRaw, "bitfinex");
+  pushBook(books, venuesFailed, "hyperliquid", "futures", hyperliquidRaw.status === 200 ? parseHyperliquidDepthBook(hyperliquidRaw.body) : null, "hyperliquid");
 
   let maxPain: KeyLevelsSnapshot["maxPain"] = null;
   if (currency && deribitRaw) {

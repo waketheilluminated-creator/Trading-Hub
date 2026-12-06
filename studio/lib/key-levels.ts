@@ -6,7 +6,9 @@ import { computeMaxPain, isOptionsCurrency, parseDeribitInstrument, type Options
 export const KEY_LEVEL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const KEY_LEVEL_BIN_PCT = 0.5;
 export const KEY_LEVEL_WALL_BAND = 0.1;
-export const KEY_LEVEL_WALLS_PER_BOOK = 2;
+/** Sum resting size across ticks this close before ranking a wall. */
+export const KEY_LEVEL_WALL_BUCKET_PCT = 0.1;
+export const KEY_LEVEL_WALLS_PER_SIDE = 2;
 export const KEY_LEVEL_MAINT_MARGIN = 0.005;
 export const KEY_LEVEL_LEVERAGE_TIERS: readonly { lev: number; weight: number }[] = [
   { lev: 10, weight: 0.3 },
@@ -26,7 +28,7 @@ export const KEY_LEVELS_METHOD =
   "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels the later price path (through the live mark) has already traded are dropped. " +
   "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. The cluster is the strongest bin on each side; its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
-  "Order walls: the two largest L2 levels within ±10% of mark per venue and market (spot and futures separate). " +
+  "Order walls: levels within ±10% of mark are summed in 0.1% bins, then the two largest bins on each side are kept per venue and market. " +
   "Max pain: Deribit open interest on the nearest expiry that has not reached 08:00 UTC settlement.";
 
 export type ClusterBar = {
@@ -84,7 +86,7 @@ export type KeyLevelsSnapshot = {
   symbol: string;
   markPrice: number;
   asOf: string;
-  clusters: { long: LiqCluster | null; short: LiqCluster | null };
+  clusters: { long: LiqCluster | null; short: LiqCluster | null; longTop: LiqCluster[]; shortTop: LiqCluster[] };
   maxPain: MaxPainLevel | null;
   walls: OrderWallLevel[];
   venuesFailed: string[];
@@ -155,9 +157,9 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
   return levels;
 }
 
-function strongest(levels: readonly Level[], side: "long" | "short", mark: number): LiqCluster | null {
+function rankClusters(levels: readonly Level[], side: "long" | "short", mark: number, limit = 3): LiqCluster[] {
   const step = (mark * KEY_LEVEL_BIN_PCT) / 100;
-  if (!(step > 0)) return null;
+  if (!(step > 0)) return [];
   const bins = new Map<number, { usd: number; mass: number }>();
   for (const level of levels) {
     if (level.side !== side || !(level.usd > 0) || !(level.price > 0)) continue;
@@ -167,28 +169,30 @@ function strongest(levels: readonly Level[], side: "long" | "short", mark: numbe
     bin.mass += level.price * level.usd;
     bins.set(idx, bin);
   }
-  let best: { idx: number; usd: number; price: number } | null = null;
+  const ranked: LiqCluster[] = [];
   for (const [idx, bin] of bins) {
     if (!(bin.usd > 0)) continue;
-    const price = bin.mass / bin.usd;
-    const closer = best != null && bin.usd === best.usd && Math.abs(price - mark) < Math.abs(best.price - mark);
-    if (!best || bin.usd > best.usd || closer) best = { idx, usd: bin.usd, price };
+    ranked.push({ side, price: bin.mass / bin.usd, intensityUsd: bin.usd, lo: idx * step, hi: (idx + 1) * step });
   }
-  if (!best) return null;
-  return { side, price: best.price, intensityUsd: best.usd, lo: best.idx * step, hi: (best.idx + 1) * step };
+  ranked.sort((a, b) => (b.intensityUsd - a.intensityUsd) || (Math.abs(a.price - mark) - Math.abs(b.price - mark)));
+  return ranked.slice(0, limit);
 }
+
+const EMPTY_CLUSTERS = { long: null, short: null, longTop: [] as LiqCluster[], shortTop: [] as LiqCluster[] };
 
 export function computeLiquidationClusters(input: {
   mark: number;
   asOf: number;
   series: readonly (readonly ClusterBar[])[];
   windowMs?: number;
-}): { long: LiqCluster | null; short: LiqCluster | null } {
-  if (!Number.isFinite(input.mark) || !(input.mark > 0) || !Number.isFinite(input.asOf)) return { long: null, short: null };
+}): { long: LiqCluster | null; short: LiqCluster | null; longTop: LiqCluster[]; shortTop: LiqCluster[] } {
+  if (!Number.isFinite(input.mark) || !(input.mark > 0) || !Number.isFinite(input.asOf)) return { ...EMPTY_CLUSTERS, longTop: [], shortTop: [] };
   const windowMs = input.windowMs ?? KEY_LEVEL_WINDOW_MS;
   const levels: Level[] = [];
   for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs));
-  return { long: strongest(levels, "long", input.mark), short: strongest(levels, "short", input.mark) };
+  const longTop = rankClusters(levels, "long", input.mark);
+  const shortTop = rankClusters(levels, "short", input.mark);
+  return { long: longTop[0] ?? null, short: shortTop[0] ?? null, longTop, shortTop };
 }
 
 export function wallLabel(venue: WallVenue, market: WallMarket): string {
@@ -203,27 +207,33 @@ export function selectOrderWalls(books: readonly WallBook[], mark: number): Orde
     if (book.market !== "spot" && book.market !== "futures") continue;
     const multiplier = book.contractSize == null ? 1 : book.contractSize;
     if (!Number.isFinite(multiplier) || !(multiplier > 0)) continue;
-    const candidates: OrderWallLevel[] = [];
+    const step = mark * (KEY_LEVEL_WALL_BUCKET_PCT / 100);
     const consider = (rows: readonly { price: number; size: number }[] | undefined, side: "buy" | "sell") => {
+      const bins = new Map<number, { usd: number; mass: number }>();
       for (const row of rows ?? []) {
         if (!row || !Number.isFinite(row.price) || !Number.isFinite(row.size) || !(row.price > 0) || !(row.size > 0)) continue;
         if (Math.abs(row.price - mark) / mark > KEY_LEVEL_WALL_BAND) continue;
         const notionalUsd = row.price * row.size * multiplier;
-        if (!(notionalUsd > 0)) continue;
-        candidates.push({
-          side,
-          price: row.price,
-          notionalUsd,
-          venue: book.venue,
-          market: book.market,
-          label: wallLabel(book.venue, book.market),
-        });
+        if (!(notionalUsd > 0) || !(step > 0)) continue;
+        const idx = Math.floor(row.price / step);
+        const bin = bins.get(idx) ?? { usd: 0, mass: 0 };
+        bin.usd += notionalUsd;
+        bin.mass += row.price * notionalUsd;
+        bins.set(idx, bin);
       }
+      const ranked = [...bins.values()].map((bin) => ({
+        side,
+        price: bin.mass / bin.usd,
+        notionalUsd: bin.usd,
+        venue: book.venue,
+        market: book.market,
+        label: wallLabel(book.venue, book.market),
+      }));
+      ranked.sort((a, b) => b.notionalUsd - a.notionalUsd);
+      walls.push(...ranked.slice(0, KEY_LEVEL_WALLS_PER_SIDE));
     };
     consider(book.bids, "buy");
     consider(book.asks, "sell");
-    candidates.sort((a, b) => b.notionalUsd - a.notionalUsd);
-    walls.push(...candidates.slice(0, KEY_LEVEL_WALLS_PER_BOOK));
   }
   return walls;
 }
@@ -413,11 +423,13 @@ export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null
   const short = parseCluster((clusters as { short?: unknown }).short, "short");
   if ((clusters as { long?: unknown }).long != null && !long) return null;
   if ((clusters as { short?: unknown }).short != null && !short) return null;
+  const longTop = parseClusterList((clusters as { longTop?: unknown }).longTop, "long", long);
+  const shortTop = parseClusterList((clusters as { shortTop?: unknown }).shortTop, "short", short);
   const maxPain = parseMaxPain(row.maxPain);
   if (row.maxPain != null && !maxPain) return null;
   if (!Array.isArray(row.walls) || !Array.isArray(row.venuesFailed)) return null;
   const walls: OrderWallLevel[] = [];
-  for (const item of row.walls.slice(0, 20)) {
+  for (const item of row.walls.slice(0, 40)) {
     const wall = parseWall(item);
     if (wall) walls.push(wall);
   }
@@ -425,5 +437,15 @@ export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null
   for (const name of row.venuesFailed.slice(0, 16)) {
     if (typeof name === "string" && /^[a-z0-9-]{1,32}$/.test(name) && !venuesFailed.includes(name)) venuesFailed.push(name);
   }
-  return { symbol, markPrice, asOf: row.asOf, clusters: { long, short }, maxPain, walls, venuesFailed, method: row.method };
+  return { symbol, markPrice, asOf: row.asOf, clusters: { long, short, longTop, shortTop }, maxPain, walls, venuesFailed, method: row.method };
+}
+
+function parseClusterList(value: unknown, side: "long" | "short", fallback: LiqCluster | null): LiqCluster[] {
+  if (!Array.isArray(value)) return fallback ? [fallback] : [];
+  const out: LiqCluster[] = [];
+  for (const item of value.slice(0, 3)) {
+    const row = parseCluster(item, side);
+    if (row) out.push(row);
+  }
+  return out.length ? out : (fallback ? [fallback] : []);
 }

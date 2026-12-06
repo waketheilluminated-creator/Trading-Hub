@@ -44,8 +44,10 @@ function gap(ours, ref) {
 }
 
 const symbols = process.argv.slice(2).filter((item) => item && !item.startsWith("-"));
-const list = symbols.length ? symbols : ["BTCUSDT"];
+const list = symbols.length ? symbols : ["BTCUSDT", "ETHUSDT"];
+const generatedAt = new Date().toISOString();
 
+console.log(`generatedAt ${generatedAt}`);
 console.log(KEY_LEVELS_METHOD);
 console.log("");
 console.log(`Reference: ${REFERENCE.note}`);
@@ -54,28 +56,60 @@ console.log(`  long  ${px(REFERENCE.long.price)} ${usd(REFERENCE.long.intensityU
 console.log(`  max pain ${px(REFERENCE.maxPain.price)} ${REFERENCE.maxPain.expiry}`);
 for (const wall of REFERENCE.walls) console.log(`  ${wall.side} ${px(wall.price)} ${wall.venue} ${usd(wall.notionalUsd)}`);
 
+const rows = [];
 for (const symbol of list) {
   const snapshot = await loadKeyLevels(symbol);
-  console.log(`\n== ${symbol} ==`);
-  if (!snapshot) {
+  rows.push(snapshot ? publicSnapshot(snapshot) : { symbol, error: "unavailable" });
+}
+
+console.log("\n--- json ---");
+console.log(JSON.stringify({ generatedAt, symbols: rows }, null, 2));
+
+console.log("\n--- table ---");
+for (const row of rows) {
+  console.log(`\n== ${row.symbol} ==`);
+  if (row.error) {
     console.log("unavailable");
     continue;
   }
-  console.log(`mark ${px(snapshot.markPrice)}  asOf ${snapshot.asOf}`);
-  const short = snapshot.clusters.short;
-  const long = snapshot.clusters.long;
-  console.log(`short cluster ${px(short?.price)}  intensity ${usd(short?.intensityUsd)}  bin ${px(short?.lo)}–${px(short?.hi)}`);
-  console.log(`long cluster  ${px(long?.price)}  intensity ${usd(long?.intensityUsd)}  bin ${px(long?.lo)}–${px(long?.hi)}`);
-  const pain = snapshot.maxPain;
+  console.log(`mark ${px(row.markPrice)}  asOf ${row.asOf}`);
+  printSide("short", row.clusters.shortTop);
+  printSide("long", row.clusters.longTop);
+  const pain = row.maxPain;
   console.log(pain ? `max pain ${px(pain.price)}  ${pain.expiry}  OI ${pain.openInterest} ${pain.currency}` : "max pain unavailable");
-  const walls = [...snapshot.walls].sort((a, b) => b.price - a.price);
+  const walls = [...row.walls].sort((a, b) => b.price - a.price);
   if (!walls.length) console.log("walls: none inside ±10% of the returned books");
   for (const wall of walls) console.log(`${wall.side.padEnd(4)} ${px(wall.price).padStart(12)}  ${wall.label.padEnd(22)} ${usd(wall.notionalUsd)}`);
-  if (snapshot.venuesFailed.length) console.log(`venues failed: ${snapshot.venuesFailed.join(", ")}`);
-  if (symbol === "BTCUSDT") {
+  if (row.venuesFailed.length) console.log(`venues failed: ${row.venuesFailed.join(", ")}`);
+  if (row.symbol === "BTCUSDT") {
+    const short = row.clusters.short;
+    const long = row.clusters.long;
     console.log("distance vs the 2026-12-06 Cairo reference (live market, not that session):");
     console.log(`  short price ${gap(short?.price, REFERENCE.short.price)}; intensity ${gap(short?.intensityUsd, REFERENCE.short.intensityUsd)}`);
     console.log(`  long price  ${gap(long?.price, REFERENCE.long.price)}; intensity ${gap(long?.intensityUsd, REFERENCE.long.intensityUsd)}`);
     console.log(`  max pain    ${gap(pain?.price ?? null, REFERENCE.maxPain.price)} expiry ${pain?.expiry ?? "—"} vs ${REFERENCE.maxPain.expiry}`);
   }
+}
+
+function printSide(name, ranks) {
+  const list = Array.isArray(ranks) ? ranks : [];
+  if (!list.length) {
+    console.log(`${name} clusters: none`);
+    return;
+  }
+  list.forEach((row, index) => {
+    console.log(`${name} #${index + 1} ${px(row.price)}  bin ${px(row.lo)}–${px(row.hi)}  intensity ${usd(row.intensityUsd)}`);
+  });
+}
+
+function publicSnapshot(snapshot) {
+  return {
+    symbol: snapshot.symbol,
+    markPrice: snapshot.markPrice,
+    asOf: snapshot.asOf,
+    clusters: snapshot.clusters,
+    maxPain: snapshot.maxPain,
+    walls: snapshot.walls,
+    venuesFailed: snapshot.venuesFailed,
+  };
 }
