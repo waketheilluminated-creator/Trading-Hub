@@ -24,8 +24,9 @@ import {
   binanceFuturesDepthPath,
   binanceSpotDepthPath,
   bitfinexBookUrl,
-  hyperliquidBookBody,
+  hyperliquidBookBodies,
   loadKeyLevels,
+  mergeDepthBooks,
   okxFullBookUrl,
   parseBinanceDepthBook,
   parseBitfinexDepthBook,
@@ -350,12 +351,20 @@ test("depth requests use the deepest public book that can reach away from the to
   assert.equal(bitfinexBookUrl("BTC"), `https://api-pub.bitfinex.com/v2/book/tBTCUSD/${BITFINEX_BOOK_PRECISION}?len=${BITFINEX_BOOK_LEN}`);
   assert.equal(BITFINEX_BOOK_PRECISION, "P2");
   assert.equal(BITFINEX_BOOK_LEN, 250);
-  const body = JSON.parse(hyperliquidBookBody("ETH"));
-  assert.equal(body.type, "l2Book");
-  assert.equal(body.coin, "ETH");
-  assert.equal(body.nSigFigs, HYPERLIQUID_NSIG_FIGS);
-  assert.equal(HYPERLIQUID_NSIG_FIGS, 2);
+  const bodies = hyperliquidBookBodies("ETH").map((raw) => JSON.parse(raw));
+  assert.deepEqual(bodies.map((body) => body.nSigFigs), [4, 3, 2]);
+  assert.deepEqual(HYPERLIQUID_NSIG_FIGS, [4, 3, 2]);
+  assert.ok(bodies.every((body) => body.type === "l2Book" && body.coin === "ETH"));
   assert.doesNotMatch(bitfinexBookUrl("BTC"), /P0/);
+  const merged = mergeDepthBooks([
+    { bids: [{ price: 43900, size: 1 }, { price: 43800, size: 1 }], asks: [{ price: 44100, size: 1 }] },
+    { bids: [{ price: 43900, size: 50 }, { price: 42000, size: 3 }], asks: [{ price: 44100, size: 50 }, { price: 45900, size: 2 }] },
+    { bids: [{ price: 43000, size: 9 }, { price: 40000, size: 4 }], asks: [{ price: 45000, size: 8 }, { price: 46000, size: 1 }] },
+  ]);
+  assert.deepEqual(merged.bids.map((level) => level.price), [43900, 43800, 42000, 40000]);
+  assert.deepEqual(merged.asks.map((level) => level.price), [44100, 45900, 46000]);
+  assert.equal(merged.bids.find((level) => level.price === 43900).size, 1);
+  assert.equal(mergeDepthBooks([null, null]), null);
 });
 
 test("ETH keeps max pain and SOL skips Deribit without dropping clusters or walls", async () => {
@@ -404,6 +413,8 @@ test("ETH keeps max pain and SOL skips Deribit without dropping clusters or wall
   assert.equal(calls.some((url) => url.includes("books-full") && url.includes("ETH-USDT-SWAP") && url.includes("sz=5000")), true);
   assert.equal(calls.some((url) => url.includes("books-full") && url.includes("SOL-USDT-SWAP")), true);
   assert.equal(calls.some((url) => url.includes("/book/tETHUSD/P2?len=250")), true);
+  assert.equal(calls.some((url) => url.includes("l2Book") && url.includes("\"nSigFigs\":4") && url.includes("ETH")), true);
+  assert.equal(calls.some((url) => url.includes("l2Book") && url.includes("\"nSigFigs\":3") && url.includes("ETH")), true);
   assert.equal(calls.some((url) => url.includes("l2Book") && url.includes("\"nSigFigs\":2") && url.includes("ETH")), true);
   assert.equal(calls.some((url) => url.includes("limit=1000") && url.includes("ETHUSDT")), true);
   assert.equal(calls.some((url) => url.includes("limit=5000") && url.includes("ETHUSDT")), true);

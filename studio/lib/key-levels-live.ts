@@ -4,8 +4,9 @@
  * Books, OI history, and the options summary are cached together so a one-minute poll is cheap.
  * Depth: Binance futures limit 1000 (no coarser public book), spot limit 5000,
  * OKX books-full sz 5000 (falls back to books sz 400), Bitfinex aggregated P2 len 250
- * (falls back to 100), Hyperliquid l2Book nSigFigs 2. nSigFigs 3 and 4 still return
- * only 20 levels and stay inside about 5% of BTC; 2 is what reaches ±10%.
+ * (falls back to 100). Hyperliquid is requested at nSigFigs 4, then 3, then 2.
+ * A coarser level is kept only outside the finer span: 4 and 3 alone stay inside
+ * about 5% of BTC (20 levels), and 2 fills the rest of ±10%.
  * Coinbase level 2 is the full aggregated book.
  */
 import { fetchLiveMark } from "./liq-live.ts";
@@ -32,7 +33,8 @@ export const KEY_LEVELS_FETCH_MS = 2_500;
 export const OKX_BOOK_FULL_LIMIT = 5000;
 export const BITFINEX_BOOK_PRECISION = "P2";
 export const BITFINEX_BOOK_LEN = 250;
-export const HYPERLIQUID_NSIG_FIGS = 2;
+/** Finest first. 2 is only the outer ring past the 4 and 3 books. */
+export const HYPERLIQUID_NSIG_FIGS = [4, 3, 2] as const;
 const HOUR = 3_600_000;
 const BARS = 30;
 const BINANCE_FAPI_HOSTS = ["https://fapi.binance.com", "https://www.binance.com"] as const;
@@ -188,8 +190,49 @@ export function bitfinexBookUrl(base: string, len = BITFINEX_BOOK_LEN): string {
   return `https://api-pub.bitfinex.com/v2/book/t${base}USD/${BITFINEX_BOOK_PRECISION}?len=${len}`;
 }
 
-export function hyperliquidBookBody(base: string): string {
-  return JSON.stringify({ type: "l2Book", coin: base, nSigFigs: HYPERLIQUID_NSIG_FIGS });
+export function hyperliquidBookBodies(base: string): string[] {
+  return HYPERLIQUID_NSIG_FIGS.map((nSigFigs) => JSON.stringify({ type: "l2Book", coin: base, nSigFigs }));
+}
+
+type DepthBook = { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] };
+
+/**
+ * Finest book wins. A level from a coarser book is added only when its price sits
+ * outside the span already covered, so the same liquidity is not counted twice.
+ */
+export function mergeDepthBooks(books: readonly (DepthBook | null | undefined)[]): DepthBook | null {
+  const bids: { price: number; size: number }[] = [];
+  const asks: { price: number; size: number }[] = [];
+  let bidLo = Number.POSITIVE_INFINITY;
+  let bidHi = Number.NEGATIVE_INFINITY;
+  let askLo = Number.POSITIVE_INFINITY;
+  let askHi = Number.NEGATIVE_INFINITY;
+  let any = false;
+  const take = (
+    levels: readonly { price: number; size: number }[],
+    kept: { price: number; size: number }[],
+    span: { lo: number; hi: number },
+  ) => {
+    for (const level of levels) {
+      if (kept.length > 0 && level.price >= span.lo && level.price <= span.hi) continue;
+      kept.push(level);
+      span.lo = Math.min(span.lo, level.price);
+      span.hi = Math.max(span.hi, level.price);
+    }
+  };
+  for (const book of books) {
+    if (!book) continue;
+    any = true;
+    const bidSpan = { lo: bidLo, hi: bidHi };
+    const askSpan = { lo: askLo, hi: askHi };
+    take(book.bids, bids, bidSpan);
+    take(book.asks, asks, askSpan);
+    bidLo = bidSpan.lo;
+    bidHi = bidSpan.hi;
+    askLo = askSpan.lo;
+    askHi = askSpan.hi;
+  }
+  return any ? { bids, asks } : null;
 }
 
 function pairLevels(rows: unknown, multiplier = 1): { price: number; size: number }[] {
@@ -204,8 +247,6 @@ function pairLevels(rows: unknown, multiplier = 1): { price: number; size: numbe
   }
   return out;
 }
-
-type DepthBook = { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] };
 
 function bookFromPairs(bids: unknown, asks: unknown): DepthBook | null {
   if (!Array.isArray(bids) && !Array.isArray(asks)) return null;
@@ -277,6 +318,13 @@ async function loadOkxBook(fetchImpl: FetchLike, instId: string, timeoutMs: numb
   return shallow.status === 200 ? parseOkxDepthBook(shallow.body) : null;
 }
 
+async function loadHyperliquidBook(fetchImpl: FetchLike, base: string, timeoutMs: number): Promise<DepthBook | null> {
+  const responses = await Promise.all(hyperliquidBookBodies(base).map((body) => (
+    readJson(fetchImpl, "https://api.hyperliquid.xyz/info", timeoutMs, { method: "POST", body })
+  )));
+  return mergeDepthBooks(responses.map((response) => (response.status === 200 ? parseHyperliquidDepthBook(response.body) : null)));
+}
+
 async function loadBitfinexBook(fetchImpl: FetchLike, base: string, timeoutMs: number): Promise<DepthBook | null> {
   const primary = await readJson(fetchImpl, bitfinexBookUrl(base), timeoutMs);
   const parsed = primary.status === 200 ? parseBitfinexDepthBook(primary.body) : null;
@@ -337,7 +385,7 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     readJson(fetchImpl, `https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=${encodeURIComponent(swap)}`, timeoutMs),
     readJson(fetchImpl, `https://api.exchange.coinbase.com/products/${encodeURIComponent(`${base}-USD`)}/book?level=2`, timeoutMs),
     loadBitfinexBook(fetchImpl, base, timeoutMs),
-    readJson(fetchImpl, "https://api.hyperliquid.xyz/info", timeoutMs, { method: "POST", body: hyperliquidBookBody(base) }),
+    loadHyperliquidBook(fetchImpl, base, timeoutMs),
     currency
       ? readJson(fetchImpl, `https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=${currency}&kind=option`, timeoutMs, { redirect: "manual" })
       : Promise.resolve(null),
@@ -363,7 +411,7 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
   const coinbase = coinbaseBook.status === 200 ? parseCoinbaseDepthBook(coinbaseBook.body) : null;
   pushBook(books, venuesFailed, "coinbase", "spot", coinbase, "coinbase");
   pushBook(books, venuesFailed, "bitfinex", "spot", bitfinexBookRaw, "bitfinex");
-  pushBook(books, venuesFailed, "hyperliquid", "futures", hyperliquidRaw.status === 200 ? parseHyperliquidDepthBook(hyperliquidRaw.body) : null, "hyperliquid");
+  pushBook(books, venuesFailed, "hyperliquid", "futures", hyperliquidRaw, "hyperliquid");
 
   let maxPain: KeyLevelsSnapshot["maxPain"] = null;
   if (currency && deribitRaw) {
