@@ -1,6 +1,6 @@
 /**
  * Print Trading Hub key levels for a manual comparison.
- * Usage: node --experimental-strip-types scripts/compare_key_levels.mjs BTCUSDT ETHUSDT
+ * Usage: node --experimental-strip-types scripts/compare_key_levels.mjs BTCUSDT ETHUSDT SOLUSDT
  *
  * The Cairo figures below are a published snapshot to compare against.
  * They are not inputs. Nothing in the computation reads them.
@@ -43,6 +43,28 @@ function gap(ours, ref) {
   return `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% (${px(ours - ref)})`;
 }
 
+const ADDED_BOOKS = [
+  { venue: "kraken", fail: "kraken", label: "Kraken spot" },
+  { venue: "gate", fail: "gate-futures", label: "Gate futures" },
+  { venue: "bybit", fail: "bybit-futures", label: "Bybit futures" },
+];
+
+function printAddedBooks(row) {
+  console.log("added books:");
+  for (const book of ADDED_BOOKS) {
+    const walls = row.walls.filter((wall) => wall.venue === book.venue);
+    if (!walls.length && row.venuesFailed.includes(book.fail)) {
+      console.log(`  ${book.label}: unavailable`);
+      continue;
+    }
+    if (!walls.length) {
+      console.log(`  ${book.label}: no wall inside ±10%`);
+      continue;
+    }
+    for (const wall of walls) console.log(`  ${book.label}: ${wall.side} ${px(wall.price)} ${usd(wall.notionalUsd)}`);
+  }
+}
+
 const symbols = process.argv.slice(2).filter((item) => item && !item.startsWith("-"));
 const list = symbols.length ? symbols : ["BTCUSDT", "ETHUSDT"];
 const generatedAt = new Date().toISOString();
@@ -80,6 +102,7 @@ for (const row of rows) {
   const walls = [...row.walls].sort((a, b) => b.price - a.price);
   if (!walls.length) console.log("walls: none inside ±10% of the returned books");
   for (const wall of walls) console.log(`${wall.side.padEnd(4)} ${px(wall.price).padStart(12)}  ${wall.label.padEnd(22)} ${usd(wall.notionalUsd)}`);
+  printAddedBooks(row);
   if (row.venuesFailed.length) console.log(`venues failed: ${row.venuesFailed.join(", ")}`);
   if (row.symbol === "BTCUSDT") {
     const short = row.clusters.short;

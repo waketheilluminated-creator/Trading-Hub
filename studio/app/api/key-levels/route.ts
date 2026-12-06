@@ -2,7 +2,7 @@ import { loadKeyLevels } from "@/lib/key-levels-live.ts";
 import { parseKeyLevelsSymbol } from "@/lib/key-levels.ts";
 
 export const runtime = "nodejs";
-/** Public books + OI + Deribit in parallel, each capped at 2.5s. Vercel Node default is 10s. */
+/** Public books + OI + Deribit. Each HTTP call is capped at 2.5s. Gate may take a second book, and Bybit may try a second host. Vercel Node default is 10s. */
 export const maxDuration = 10;
 
 export async function GET(request: Request) {

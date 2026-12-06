@@ -8,9 +8,25 @@
  * A coarser level is kept only outside the finer span: 4 and 3 alone stay inside
  * about 5% of BTC (20 levels), and 2 fills the rest of ±10%.
  * Coinbase level 2 is the full aggregated book.
+ * Kraken spot Depth count=500, the public maximum. The Depth endpoint rejects
+ * pair=XBT/USD; XBTUSD, ETHUSD, and SOLUSD are the accepted forms. On
+ * 2026-12-06 11:40 UTC that book reached about −4.0%/+7.3% on BTC (short of
+ * ±10%), −12.9%/+16.2% on ETH, and −23.3%/+24.1% on SOL.
+ * Gate USDT perpetual order_book rejects limit above 300. interval=0 stays
+ * near the touch (BTC about ±0.4%, ETH about ±0.5%, SOL about ±6.5% on that
+ * pass). The smallest allowed interval whose 300 levels can span ±10% of the
+ * contract mark is 50 for BTC (about ±33%), 0.5 for ETH (about ±10.7%), and
+ * 0.05 for SOL (about ±25%). A coarser level is kept only outside the raw
+ * span. quanto_multiplier converts contract size to coin, then to USD.
+ * Bybit linear orderbook accepts limit 1–1000 and has no aggregation, so 1000
+ * is the whole public book. A 1000-level BTC book on 2026-12-06 reached about
+ * −0.55%/+0.69%. api.bybit.com and api.bytick.com both returned HTTP 403
+ * (CloudFront) from this network. Those two hosts are tried in that order; if
+ * neither returns a book, Bybit is skipped and recorded as bybit-futures.
  */
 import { fetchLiveMark } from "./liq-live.ts";
 import {
+  KEY_LEVEL_WALL_BAND,
   KEY_LEVELS_CACHE_MS,
   KEY_LEVELS_METHOD,
   computeLiquidationClusters,
@@ -36,6 +52,14 @@ import { toOkxSpotInstId, toOkxSwapInstId } from "./market-venues.ts";
 
 export const KEY_LEVELS_FETCH_MS = 2_500;
 export const OKX_BOOK_FULL_LIMIT = 5000;
+export const KRAKEN_BOOK_COUNT = 500;
+export const GATE_BOOK_LIMIT = 300;
+/** Fine enough to be a no-op at BTC's tick, coarse enough that 300 levels clear ±10%. */
+export const GATE_BOOK_INTERVALS = ["0.01", "0.05", "0.1", "0.5", "1", "5", "10", "50", "100"] as const;
+export const BYBIT_BOOK_LIMIT = 1000;
+export const BYBIT_BOOK_LIMIT_FALLBACK = 500;
+export const BYBIT_BOOK_HOSTS = ["https://api.bybit.com", "https://api.bytick.com"] as const;
+const ORDER_BOOK_BASES = new Set(["BTC", "ETH", "SOL"]);
 export const BITFINEX_BOOK_PRECISION = "P2";
 export const BITFINEX_BOOK_LEN = 250;
 /** Finest first. 2 is only the outer ring past the 4 and 3 books. */
@@ -199,6 +223,60 @@ export function hyperliquidBookBodies(base: string): string[] {
   return HYPERLIQUID_NSIG_FIGS.map((nSigFigs) => JSON.stringify({ type: "l2Book", coin: base, nSigFigs }));
 }
 
+function orderBookBase(symbol: string): string | null {
+  const base = keyLevelBase(symbol);
+  return ORDER_BOOK_BASES.has(base) ? base : null;
+}
+
+/** Kraken calls BTC XBT. Depth rejects XBT/USD; XBTUSD is the accepted pair. */
+export function krakenSpotPair(symbol: string): string | null {
+  const base = orderBookBase(symbol);
+  if (base === "BTC") return "XBTUSD";
+  if (base === "ETH") return "ETHUSD";
+  if (base === "SOL") return "SOLUSD";
+  return null;
+}
+
+export function krakenDepthUrl(symbol: string): string | null {
+  const pair = krakenSpotPair(symbol);
+  if (!pair) return null;
+  return `https://api.kraken.com/0/public/Depth?pair=${pair}&count=${KRAKEN_BOOK_COUNT}`;
+}
+
+export function gateUsdtContract(symbol: string): string | null {
+  const base = orderBookBase(symbol);
+  return base ? `${base}_USDT` : null;
+}
+
+export function gateContractUrl(symbol: string): string | null {
+  const contract = gateUsdtContract(symbol);
+  if (!contract) return null;
+  return `https://api.gateio.ws/api/v4/futures/usdt/contracts/${contract}`;
+}
+
+export function gateOrderBookUrl(symbol: string, interval: string): string | null {
+  const contract = gateUsdtContract(symbol);
+  if (!contract || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(interval)) return null;
+  return `https://api.gateio.ws/api/v4/futures/usdt/order_book?contract=${contract}&limit=${GATE_BOOK_LIMIT}&interval=${interval}`;
+}
+
+/** Smallest allowed bucket whose `limit` levels can cover ±10% of mark. */
+export function gateAggregationInterval(mark: number): string | null {
+  if (!Number.isFinite(mark) || !(mark > 0)) return null;
+  const need = (mark * KEY_LEVEL_WALL_BAND) / GATE_BOOK_LIMIT;
+  for (const interval of GATE_BOOK_INTERVALS) {
+    if (Number(interval) >= need) return interval;
+  }
+  return GATE_BOOK_INTERVALS[GATE_BOOK_INTERVALS.length - 1];
+}
+
+export function bybitLinearBookUrls(symbol: string, limit = BYBIT_BOOK_LIMIT): string[] {
+  const base = orderBookBase(symbol);
+  if (!base || (limit !== BYBIT_BOOK_LIMIT && limit !== BYBIT_BOOK_LIMIT_FALLBACK)) return [];
+  const path = `/v5/market/orderbook?category=linear&symbol=${base}USDT&limit=${limit}`;
+  return BYBIT_BOOK_HOSTS.map((host) => `${host}${path}`);
+}
+
 type DepthBook = { bids: { price: number; size: number }[]; asks: { price: number; size: number }[] };
 
 /**
@@ -297,6 +375,58 @@ export function parseBitfinexDepthBook(payload: unknown): DepthBook | null {
   return { bids, asks };
 }
 
+export function parseKrakenDepthBook(payload: unknown): DepthBook | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const errors = (payload as { error?: unknown }).error;
+  if (Array.isArray(errors) && errors.length > 0) return null;
+  const result = (payload as { result?: unknown }).result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  for (const value of Object.values(result as Record<string, unknown>)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const book = bookFromPairs((value as { bids?: unknown }).bids, (value as { asks?: unknown }).asks);
+    if (book && book.bids.length + book.asks.length > 0) return book;
+  }
+  return null;
+}
+
+export function parseGateDepthBook(payload: unknown): DepthBook | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const bids = (payload as { bids?: unknown }).bids;
+  const asks = (payload as { asks?: unknown }).asks;
+  if (!Array.isArray(bids) && !Array.isArray(asks)) return null;
+  const side = (rows: unknown) => {
+    if (!Array.isArray(rows)) return [];
+    const out: { price: number; size: number }[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+      const price = finite((row as { p?: unknown }).p);
+      const size = finite((row as { s?: unknown }).s);
+      if (price == null || size == null || !(price > 0) || !(size > 0)) continue;
+      out.push({ price, size });
+    }
+    return out;
+  };
+  const book = { bids: side(bids), asks: side(asks) };
+  return book.bids.length + book.asks.length > 0 ? book : null;
+}
+
+export function parseGateQuantoMultiplier(payload: unknown): number | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const multiplier = finite((payload as { quanto_multiplier?: unknown }).quanto_multiplier);
+  return multiplier != null && multiplier > 0 ? multiplier : null;
+}
+
+export function parseBybitDepthBook(payload: unknown): DepthBook | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const ret = (payload as { retCode?: unknown }).retCode;
+  if (ret != null && Number(ret) !== 0) return null;
+  const result = (payload as { result?: unknown }).result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  const book = bookFromPairs((result as { b?: unknown }).b, (result as { a?: unknown }).a);
+  if (!book || book.bids.length + book.asks.length === 0) return null;
+  return book;
+}
+
 export function parseHyperliquidDepthBook(payload: unknown): DepthBook | null {
   const levels = payload && typeof payload === "object" ? (payload as { levels?: unknown }).levels : null;
   if (!Array.isArray(levels) || levels.length < 2) return null;
@@ -371,6 +501,67 @@ async function loadBitfinexBook(fetchImpl: FetchLike, base: string, timeoutMs: n
   return fallback.status === 200 ? parseBitfinexDepthBook(fallback.body) : null;
 }
 
+async function loadKrakenBook(fetchImpl: FetchLike, symbol: string, timeoutMs: number): Promise<DepthBook | null> {
+  const url = krakenDepthUrl(symbol);
+  if (!url) return null;
+  const res = await readJson(fetchImpl, url, timeoutMs);
+  return res.status === 200 ? parseKrakenDepthBook(res.body) : null;
+}
+
+function bookMid(book: DepthBook | null): number | null {
+  const bid = book?.bids[0]?.price;
+  const ask = book?.asks[0]?.price;
+  if (bid != null && ask != null) return (bid + ask) / 2;
+  return bid ?? ask ?? null;
+}
+
+async function loadGateBook(fetchImpl: FetchLike, symbol: string, timeoutMs: number): Promise<{ book: DepthBook; contractSize: number } | null> {
+  const specUrl = gateContractUrl(symbol);
+  const rawUrl = gateOrderBookUrl(symbol, "0");
+  if (!specUrl || !rawUrl) return null;
+  const [specRes, fineRes] = await Promise.all([
+    readJson(fetchImpl, specUrl, timeoutMs),
+    readJson(fetchImpl, rawUrl, timeoutMs),
+  ]);
+  const quanto = specRes.status === 200 ? parseGateQuantoMultiplier(specRes.body) : null;
+  if (quanto == null) return null;
+  const fine = fineRes.status === 200 ? parseGateDepthBook(fineRes.body) : null;
+  const mark = specRes.body && typeof specRes.body === "object" && !Array.isArray(specRes.body)
+    ? finite((specRes.body as { mark_price?: unknown }).mark_price)
+    : null;
+  const interval = gateAggregationInterval(mark ?? bookMid(fine) ?? Number.NaN);
+  const coarseUrl = interval ? gateOrderBookUrl(symbol, interval) : null;
+  const coarseRes = coarseUrl ? await readJson(fetchImpl, coarseUrl, timeoutMs) : null;
+  const coarse = coarseRes?.status === 200 ? parseGateDepthBook(coarseRes.body) : null;
+  const book = mergeDepthBooks([fine, coarse]);
+  return book ? { book, contractSize: quanto } : null;
+}
+
+function bybitLimitRejected(res: { status: number; body: unknown }): boolean {
+  if (res.status === 400) return true;
+  if (res.status !== 200 || !res.body || typeof res.body !== "object" || Array.isArray(res.body)) return false;
+  const ret = (res.body as { retCode?: unknown }).retCode;
+  if (ret == null) return false;
+  const code = typeof ret === "number" ? ret : Number(ret);
+  return Number.isFinite(code) && code !== 0;
+}
+
+async function loadBybitBook(fetchImpl: FetchLike, symbol: string, timeoutMs: number): Promise<DepthBook | null> {
+  const primaryUrls = bybitLinearBookUrls(symbol, BYBIT_BOOK_LIMIT);
+  const fallbackUrls = bybitLinearBookUrls(symbol, BYBIT_BOOK_LIMIT_FALLBACK);
+  if (!primaryUrls.length) return null;
+  for (let i = 0; i < primaryUrls.length; i += 1) {
+    const primary = await readJson(fetchImpl, primaryUrls[i], timeoutMs);
+    const book = primary.status === 200 ? parseBybitDepthBook(primary.body) : null;
+    if (book) return book;
+    if (!bybitLimitRejected(primary)) continue;
+    const fallback = await readJson(fetchImpl, fallbackUrls[i], timeoutMs);
+    const again = fallback.status === 200 ? parseBybitDepthBook(fallback.body) : null;
+    if (again) return again;
+  }
+  return null;
+}
+
 function pushBook(
   books: WallBook[],
   failed: string[],
@@ -394,6 +585,9 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
   const swap = toOkxSwapInstId(symbol);
   const spot = toOkxSpotInstId(symbol);
   const currency = isOptionsCurrency(base) ? base : null;
+  const krakenPair = krakenSpotPair(symbol);
+  const gateContract = gateUsdtContract(symbol);
+  const bybitSymbol = orderBookBase(symbol);
 
   const [
     ticker,
@@ -409,6 +603,9 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     coinbaseBook,
     bitfinexBookRaw,
     hyperliquidRaw,
+    krakenBook,
+    gateBook,
+    bybitBook,
     optionBook,
   ] = await Promise.all([
     fetchLiveMark(symbol, fetchImpl, timeoutMs),
@@ -424,6 +621,9 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     readJson(fetchImpl, `https://api.exchange.coinbase.com/products/${encodeURIComponent(`${base}-USD`)}/book?level=2`, timeoutMs),
     loadBitfinexBook(fetchImpl, base, timeoutMs),
     loadHyperliquidBook(fetchImpl, base, timeoutMs),
+    krakenPair ? loadKrakenBook(fetchImpl, symbol, timeoutMs) : Promise.resolve(null),
+    gateContract ? loadGateBook(fetchImpl, symbol, timeoutMs) : Promise.resolve(null),
+    bybitSymbol ? loadBybitBook(fetchImpl, symbol, timeoutMs) : Promise.resolve(null),
     currency ? loadOptionLots(currency, fetchImpl, timeoutMs) : Promise.resolve(null),
   ]);
 
@@ -448,6 +648,12 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
   pushBook(books, venuesFailed, "coinbase", "spot", coinbase, "coinbase");
   pushBook(books, venuesFailed, "bitfinex", "spot", bitfinexBookRaw, "bitfinex");
   pushBook(books, venuesFailed, "hyperliquid", "futures", hyperliquidRaw, "hyperliquid");
+  if (krakenPair) pushBook(books, venuesFailed, "kraken", "spot", krakenBook, "kraken");
+  if (gateContract) {
+    if (!gateBook) pushBook(books, venuesFailed, "gate", "futures", null, "gate-futures");
+    else pushBook(books, venuesFailed, "gate", "futures", gateBook.book, "gate-futures", gateBook.contractSize);
+  }
+  if (bybitSymbol) pushBook(books, venuesFailed, "bybit", "futures", bybitBook, "bybit-futures");
 
   let maxPain: KeyLevelsSnapshot["maxPain"] = null;
   if (currency && optionBook) {

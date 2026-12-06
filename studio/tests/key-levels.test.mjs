@@ -440,6 +440,17 @@ test("ETH keeps max pain and SOL skips Deribit without dropping clusters or wall
   assert.equal(calls.some((url) => url.includes("l2Book") && url.includes("\"nSigFigs\":2") && url.includes("ETH")), true);
   assert.equal(calls.some((url) => url.includes("limit=1000") && url.includes("ETHUSDT")), true);
   assert.equal(calls.some((url) => url.includes("limit=5000") && url.includes("ETHUSDT")), true);
+  assert.equal(calls.some((url) => url.includes("https://api.kraken.com/0/public/Depth?pair=ETHUSD&count=500")), true);
+  assert.equal(calls.some((url) => url.includes("https://api.kraken.com/0/public/Depth?pair=SOLUSD&count=500")), true);
+  assert.equal(calls.some((url) => url.includes("/futures/usdt/contracts/ETH_USDT")), true);
+  assert.equal(calls.some((url) => url.includes("/futures/usdt/contracts/SOL_USDT")), true);
+  assert.equal(calls.some((url) => url.includes("order_book?contract=ETH_USDT&limit=300&interval=0")), true);
+  assert.equal(calls.some((url) => url.includes("order_book?contract=SOL_USDT&limit=300&interval=0")), true);
+  assert.equal(calls.some((url) => url.includes("https://api.bybit.com/v5/market/orderbook?category=linear&symbol=ETHUSDT&limit=1000")), true);
+  assert.equal(calls.some((url) => url.includes("https://api.bytick.com/v5/market/orderbook?category=linear&symbol=ETHUSDT&limit=1000")), true);
+  assert.equal(calls.some((url) => url.includes("https://api.bybit.com/v5/market/orderbook?category=linear&symbol=SOLUSDT&limit=1000")), true);
+  assert.equal(calls.some((url) => url.includes("https://api.bytick.com/v5/market/orderbook?category=linear&symbol=SOLUSDT&limit=1000")), true);
+  assert.equal(calls.some((url) => url.includes("pair=XBT/USD") || url.includes("manepa")), false);
 });
 
 test("key levels route, toggle, and ladder stay off the chart scale", () => {
@@ -463,6 +474,221 @@ test("key levels route, toggle, and ladder stay off the chart scale", () => {
   assert.ok(mobileEffect.length > 0);
   assert.doesNotMatch(mobileEffect, /fitContent|fitChartView|setVisibleLogicalRange|priceScale|addSeries|removeSeries/);
 });
+
+test("kraken, gate, and bybit join the same 0.1% bins and the ±10% band", () => {
+  const gate = selectOrderWalls([{
+    venue: "gate",
+    market: "futures",
+    contractSize: 0.0001,
+    bids: [{ price: 44950, size: 103873 }],
+    asks: [{ price: 45000, size: 41701 }],
+  }], 44979.3);
+  assert.equal(gate.length, 2);
+  assert.equal(gate.find((wall) => wall.side === "buy").label, "Gate futures");
+  near(gate.find((wall) => wall.side === "buy").notionalUsd, 44950 * 103873 * 0.0001);
+  near(gate.find((wall) => wall.side === "sell").notionalUsd, 45000 * 41701 * 0.0001);
+  const bybit = selectOrderWalls([{
+    venue: "bybit",
+    market: "futures",
+    bids: [{ price: 44982.9, size: 1.269 }],
+    asks: [{ price: 44983, size: 1.548 }],
+  }], 44979.3);
+  assert.equal(bybit.find((wall) => wall.side === "buy").label, "Bybit futures");
+  near(bybit.find((wall) => wall.side === "buy").notionalUsd, 44982.9 * 1.269);
+  const kraken = selectOrderWalls([{
+    venue: "kraken",
+    market: "spot",
+    bids: [{ price: 43000, size: 2 }],
+    asks: [{ price: 50000, size: 1 }],
+  }], 44979.3);
+  assert.equal(kraken.length, 1);
+  assert.equal(kraken[0].label, "Kraken spot");
+  assert.equal(kraken[0].side, "buy");
+  assert.equal(kraken[0].notionalUsd, 86000);
+});
+
+test("recorded kraken, gate, and bybit books parse, and urls stay on the public hosts", async () => {
+  const live = await import("../lib/key-levels-live.ts");
+  assert.equal(typeof live.parseKrakenDepthBook, "function");
+  assert.equal(typeof live.parseGateDepthBook, "function");
+  assert.equal(typeof live.parseGateQuantoMultiplier, "function");
+  assert.equal(typeof live.parseBybitDepthBook, "function");
+  assert.equal(typeof live.krakenDepthUrl, "function");
+  assert.equal(typeof live.gateOrderBookUrl, "function");
+  assert.equal(typeof live.bybitLinearBookUrls, "function");
+  assert.equal(typeof live.gateAggregationInterval, "function");
+  const kraken = live.parseKrakenDepthBook(fixture("kraken-xbt-depth.json"));
+  assert.equal(kraken.bids[0].price, 44933.6);
+  assert.equal(kraken.bids[0].size, 1.069);
+  assert.equal(kraken.asks[0].price, 44933.7);
+  assert.equal(kraken.asks[0].size, 0.365);
+  assert.equal(kraken.bids.length, 3);
+  assert.equal(live.parseKrakenDepthBook({ error: ["EQuery:Unknown asset pair"], result: {} }), null);
+  assert.equal(live.parseKrakenDepthBook({ error: [], result: { XXBTZUSD: { bids: [["0", "1"]], asks: [] } } }), null);
+  const gate = live.parseGateDepthBook(fixture("gate-btc-order-book.json"));
+  assert.equal(gate.asks[0].price, 45000);
+  assert.equal(gate.asks[0].size, 41701);
+  assert.equal(gate.bids[1].price, 44900);
+  assert.equal(gate.bids[1].size, 288626);
+  assert.deepEqual(live.parseGateDepthBook({ asks: [{ p: "10", s: "2" }, { p: "bad", s: "1" }], bids: [{ p: "9", s: 0 }] }), {
+    asks: [{ price: 10, size: 2 }],
+    bids: [],
+  });
+  assert.equal(live.parseGateDepthBook({ label: "INVALID_PARAM_VALUE" }), null);
+  assert.equal(live.parseGateQuantoMultiplier(fixture("gate-btc-contract.json")), 0.0001);
+  assert.equal(live.parseGateQuantoMultiplier({ quanto_multiplier: "0" }), null);
+  assert.equal(live.parseGateQuantoMultiplier({ name: "BTC_USDT" }), null);
+  const bybit = live.parseBybitDepthBook(fixture("bybit-btc-orderbook.json"));
+  assert.equal(bybit.bids[0].price, 44982.9);
+  assert.equal(bybit.bids[0].size, 1.269);
+  assert.equal(bybit.asks[0].price, 44983);
+  assert.equal(bybit.asks[0].size, 1.548);
+  assert.equal(live.parseBybitDepthBook({ retCode: 10001, retMsg: "params error", result: { b: [["1", "1"]], a: [] } }), null);
+  assert.equal(live.parseBybitDepthBook({ retCode: 0, result: { b: [["nope", "1"]], a: [] } }), null);
+  assert.equal(live.krakenSpotPair("BTCUSDT"), "XBTUSD");
+  assert.equal(live.krakenSpotPair("ETHUSDT"), "ETHUSD");
+  assert.equal(live.krakenSpotPair("SOLUSDT"), "SOLUSD");
+  assert.equal(live.krakenSpotPair("DOGEUSDT"), null);
+  assert.equal(live.krakenDepthUrl("BTCUSDT"), "https://api.kraken.com/0/public/Depth?pair=XBTUSD&count=500");
+  assert.equal(live.krakenDepthUrl("DOGEUSDT"), null);
+  assert.equal(live.KRAKEN_BOOK_COUNT, 500);
+  assert.equal(live.gateUsdtContract("BTCUSDT"), "BTC_USDT");
+  assert.equal(live.gateUsdtContract("ETHUSDT"), "ETH_USDT");
+  assert.equal(live.gateUsdtContract("SOLUSDT"), "SOL_USDT");
+  assert.equal(live.gateUsdtContract("DOGEUSDT"), null);
+  assert.equal(live.gateOrderBookUrl("BTCUSDT", "50"), "https://api.gateio.ws/api/v4/futures/usdt/order_book?contract=BTC_USDT&limit=300&interval=50");
+  assert.equal(live.gateOrderBookUrl("BTCUSDT", "0"), "https://api.gateio.ws/api/v4/futures/usdt/order_book?contract=BTC_USDT&limit=300&interval=0");
+  assert.equal(live.gateContractUrl("ETHUSDT"), "https://api.gateio.ws/api/v4/futures/usdt/contracts/ETH_USDT");
+  assert.equal(live.gateContractUrl("DOGEUSDT"), null);
+  assert.equal(live.GATE_BOOK_LIMIT, 300);
+  assert.equal(live.gateAggregationInterval(45000), "50");
+  assert.equal(live.gateAggregationInterval(1400), "0.5");
+  assert.equal(live.gateAggregationInterval(60), "0.05");
+  assert.equal(live.gateAggregationInterval(0), null);
+  assert.deepEqual(live.bybitLinearBookUrls("BTCUSDT"), [
+    "https://api.bybit.com/v5/market/orderbook?category=linear&symbol=BTCUSDT&limit=1000",
+    "https://api.bytick.com/v5/market/orderbook?category=linear&symbol=BTCUSDT&limit=1000",
+  ]);
+  assert.equal(live.bybitLinearBookUrls("ETHUSDT")[0].includes("symbol=ETHUSDT"), true);
+  assert.equal(live.bybitLinearBookUrls("SOLUSDT")[1].includes("api.bytick.com"), true);
+  assert.deepEqual(live.bybitLinearBookUrls("DOGEUSDT"), []);
+  assert.equal(live.BYBIT_BOOK_LIMIT, 1000);
+  assert.deepEqual(live.BYBIT_BOOK_HOSTS, ["https://api.bybit.com", "https://api.bytick.com"]);
+});
+
+test("kraken and gate walls stay when both bybit hosts are forbidden", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    calls.push(href);
+    if (href.includes("api.kraken.com")) {
+      assert.ok(init?.signal instanceof AbortSignal);
+      return json(fixture("kraken-xbt-depth.json"));
+    }
+    if (href.includes("/futures/usdt/contracts/")) return json(fixture("gate-btc-contract.json"));
+    if (href.includes("order_book")) return json(fixture("gate-btc-order-book.json"));
+    if (href.includes("/v5/market/orderbook")) return new Response("CloudFront block access from your country", { status: 403 });
+    return binanceMarkBook(href, init);
+  };
+  const snapshot = await loadKeyLevels("BTCUSDT", { fetchImpl, now: () => AS_OF, cache: new Map() });
+  assert.ok(snapshot);
+  assert.ok(snapshot.venuesFailed.includes("bybit-futures"));
+  assert.equal(JSON.stringify(snapshot).includes("CloudFront"), false);
+  assert.ok(snapshot.walls.some((wall) => wall.venue === "kraken" && wall.market === "spot" && wall.side === "buy"));
+  const gateBuy = snapshot.walls.find((wall) => wall.venue === "gate" && wall.side === "buy");
+  assert.ok(gateBuy);
+  near(gateBuy.notionalUsd, 44900 * 288626 * 0.0001);
+  assert.equal(gateBuy.label, "Gate futures");
+  assert.equal(calls.some((url) => url === "https://api.kraken.com/0/public/Depth?pair=XBTUSD&count=500"), true);
+  assert.equal(calls.some((url) => url.includes("contract=BTC_USDT&limit=300&interval=0")), true);
+  assert.equal(calls.some((url) => url.includes("contract=BTC_USDT&limit=300&interval=50")), true);
+  assert.equal(calls.some((url) => url === "https://api.bybit.com/v5/market/orderbook?category=linear&symbol=BTCUSDT&limit=1000"), true);
+  assert.equal(calls.some((url) => url === "https://api.bytick.com/v5/market/orderbook?category=linear&symbol=BTCUSDT&limit=1000"), true);
+  assert.equal(calls.some((url) => url.includes("orderbook") && url.includes("limit=500")), false);
+  assert.equal(calls.some((url) => url.includes("manepa") || url.includes("XBT/USD")), false);
+});
+
+test("gate keeps the coarse book only outside the raw book, in coin", async () => {
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    if (href.includes("/futures/usdt/contracts/")) return json({ ...fixture("gate-btc-contract.json"), mark_price: "44979.3" });
+    if (href.includes("interval=0")) return json({ bids: [{ p: "44900", s: 10 }], asks: [{ p: "45100", s: 4 }] });
+    if (href.includes("interval=50")) {
+      return json({
+        bids: [{ p: "44900", s: 999 }, { p: "41000", s: 1000 }],
+        asks: [{ p: "45100", s: 999 }, { p: "47000", s: 800 }],
+      });
+    }
+    if (href.includes("api.kraken.com")) throw new Error("timeout");
+    if (href.includes("/v5/market/orderbook")) return new Response("no", { status: 403 });
+    assert.ok(init?.signal == null || init.signal instanceof AbortSignal);
+    return binanceMarkBook(href, init);
+  };
+  const snapshot = await loadKeyLevels("BTCUSDT", { fetchImpl, now: () => AS_OF, cache: new Map() });
+  assert.ok(snapshot);
+  assert.ok(snapshot.venuesFailed.includes("kraken"));
+  const gate = snapshot.walls.filter((wall) => wall.venue === "gate");
+  near(gate.find((wall) => wall.side === "buy" && Math.abs(wall.price - 44900) < 1).notionalUsd, 44900 * 10 * 0.0001);
+  near(gate.find((wall) => wall.side === "buy" && Math.abs(wall.price - 41000) < 1).notionalUsd, 41000 * 1000 * 0.0001);
+  assert.equal(gate.some((wall) => wall.side === "buy" && Math.abs(wall.notionalUsd - 44900 * 1009 * 0.0001) < 1), false);
+  assert.ok(snapshot.walls.some((wall) => wall.venue === "binance"));
+  assert.equal(JSON.stringify(snapshot).includes("timeout"), false);
+});
+
+test("bybit uses limit 500 when 1000 is rejected and does not need the second host", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const href = String(url);
+    calls.push(href);
+    assert.ok(init?.signal instanceof AbortSignal || !href.includes("orderbook"));
+    if (href.includes("api.bybit.com") && href.includes("limit=1000") && href.includes("orderbook")) {
+      return json({ retCode: 10001, retMsg: "params error: limit invalid", result: {} });
+    }
+    if (href.includes("api.bybit.com") && href.includes("limit=500") && href.includes("orderbook")) return json(fixture("bybit-btc-orderbook.json"));
+    if (href.includes("api.kraken.com") || href.includes("gateio")) return new Response("down", { status: 503 });
+    return binanceMarkBook(href, init);
+  };
+  const snapshot = await loadKeyLevels("BTCUSDT", { fetchImpl, now: () => AS_OF, cache: new Map() });
+  assert.ok(snapshot);
+  assert.ok(snapshot.venuesFailed.includes("kraken"));
+  assert.ok(snapshot.venuesFailed.includes("gate-futures"));
+  assert.equal(snapshot.venuesFailed.includes("bybit-futures"), false);
+  const buy = snapshot.walls.find((wall) => wall.venue === "bybit" && wall.side === "buy");
+  assert.equal(buy.label, "Bybit futures");
+  near(buy.notionalUsd, 44982.9 * 1.269 + 44982.8 * 0.002 + 44982.4 * 0.002);
+  assert.equal(calls.some((url) => url.includes("api.bytick.com") && url.includes("orderbook")), false);
+  assert.equal(calls.some((url) => url.includes("limit=500")), true);
+});
+
+test("symbols other than BTC, ETH, and SOL do not call kraken, gate, or bybit books", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return new Response("no", { status: 404 });
+  };
+  assert.equal(await loadKeyLevels("DOGEUSDT", { fetchImpl, now: () => AS_OF, cache: new Map() }), null);
+  assert.ok(calls.length > 0);
+  assert.equal(calls.some((url) => /kraken|gateio|orderbook/.test(url)), false);
+});
+
+function fixture(name) {
+  return JSON.parse(readFileSync(new URL(`./fixtures/key-levels/${name}`, import.meta.url), "utf8"));
+}
+
+function near(actual, expected) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} vs ${expected}`);
+}
+
+function binanceMarkBook(href, init) {
+  if (href.startsWith("https://fapi.binance.com/") || href.startsWith("https://api.binance.com/")) return new Response("restricted location", { status: 451 });
+  if (init?.method === "POST") return json({ levels: [[], []] });
+  if (href.includes("/premiumIndex")) return json({ markPrice: "44979.3" });
+  if (href.includes("/klines") || href.includes("/market/candles")) return json(hourly(30, 44979.3));
+  if (href.includes("openInterestHist")) return json(oiHist(30, 5e9));
+  if (href.includes("/fapi/v1/depth")) return json({ bids: [["44000", "1"]], asks: [["46000", "1"]] });
+  if (href.includes("/api/v3/depth")) return json({ bids: [["43000", "2"]], asks: [["47000", "1"]] });
+  return json({});
+}
 
 function json(body) {
   return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
