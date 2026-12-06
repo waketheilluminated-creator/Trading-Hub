@@ -17,11 +17,12 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { fitChartView } from "@/lib/chart-fit.ts";
-import { candleThemeOptions, chartThemeOptions } from "@/lib/chart-theme.ts";
+import { candleThemeOptions, chartPalette, chartThemeOptions } from "@/lib/chart-theme.ts";
 import { LIQ_HEATMAP_POLL_MS, loadLiqHeatmapBands, requestLiqRefresh, type LiqBand, type LiqZone } from "@/lib/liq-heatmap.ts";
 import { LiqHeatmapPrimitive } from "@/lib/liq-heatmap-primitive.ts";
 import { inferTickFromCandles, precisionFromTick, priceFormatForTick } from "@/lib/price-precision.ts";
-import { currentDocumentTheme, subscribeTheme } from "@/lib/theme.ts";
+import { applyDocumentColorScheme, currentDocumentTheme, readStoredTheme, subscribeTheme, type ThemeName } from "@/lib/theme.ts";
+import { formatMobileAxisTime, mobileChartTitle, mobileLiqToggleState, mobileThemeFromScheme } from "@/lib/mobile/chrome.ts";
 import { createMobileAlertSound, type MobileAlertSound } from "@/lib/mobile-alert-sound.ts";
 import {
   applyTap,
@@ -102,10 +103,6 @@ type TabId = "chart" | "alerts";
 type Badge = { id: string; y: number; label: string; role: "support" | "resistance" };
 
 const VENUES: MarketVenue[] = ["binance", "bybit", "okx", "bitget"];
-
-function titleFor(symbol: string): string {
-  return `${symbol.replace(/USDT$/, "")} / Tether PERPETUAL FUT…`;
-}
 
 function toCandle(candle: MarketCandle) {
   return {
@@ -273,11 +270,28 @@ export function MobileChart() {
   const [rawZones, setRawZones] = useState<LiqZone[]>([]);
   const [rawBands, setRawBands] = useState<LiqBand[]>([]);
   const [liqNotice, setLiqNotice] = useState<string | null>(null);
+  const [edgeTime, setEdgeTime] = useState<string | null>(null);
+  const [scheme, setScheme] = useState<ThemeName>("dark");
+  const syncEdgeRef = useRef<() => void>(() => {});
   const [coolSec, setCoolSec] = useState(0);
   const [tab, setTab] = useState<TabId>("chart");
   const [toast, setToast] = useState<string | null>(null);
   const [badges, setBadges] = useState<Badge[]>([]);
   const [now, setNow] = useState(0);
+
+  syncEdgeRef.current = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    let label: string | null = null;
+    for (const x of [0, 8, 16, 24]) {
+      const time = chart.timeScale().coordinateToTime(x);
+      if (typeof time === "number") {
+        label = formatMobileAxisTime(time);
+        break;
+      }
+    }
+    setEdgeTime((current) => (current === label ? current : label));
+  };
 
   const price = candles.length ? candles[candles.length - 1].close : 0;
   const boxes = useMemo(() => selectMobileLiqBoxes(rawZones, rawBands, price || Number.NaN), [rawZones, rawBands, price]);
@@ -319,6 +333,7 @@ export function MobileChart() {
     series.applyOptions({ priceFormat: priceFormatForTick(inferTickFromCandles(next)) });
     series.setData(next.map(toCandle));
     fitChartView(chart);
+    syncEdgeRef.current();
     const focus = focusRef.current;
     if (focus) {
       series.priceScale().setVisibleRange(focus);
@@ -678,7 +693,10 @@ export function MobileChart() {
       const created = ghost.drawings[0];
       setPreview(created ? previewDrawing(created) : null);
     });
-    chart.timeScale().subscribeVisibleLogicalRangeChange(() => layoutRef.current());
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      layoutRef.current();
+      syncEdgeRef.current();
+    });
 
     let drag: { id: string; part: HitPart } | null = null;
     const onPointerDown = (event: PointerEvent) => {
@@ -766,7 +784,7 @@ export function MobileChart() {
 
   useEffect(() => {
     let live = true;
-    void reloadZones(symbol).catch(() => { if (live) setLiqNotice("∅"); });
+    void reloadZones(symbol).catch(() => { if (live) setLiqNotice("No liquidation zones"); });
     return () => { live = false; };
   }, [symbol]);
 
@@ -775,6 +793,21 @@ export function MobileChart() {
     const id = window.setInterval(() => { void reloadZones(symbolRef.current).catch(() => {}); }, LIQ_HEATMAP_POLL_MS);
     return () => window.clearInterval(id);
   }, [showLiq, symbol]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      const theme = mobileThemeFromScheme(mq.matches);
+      applyDocumentColorScheme(theme);
+      setScheme(theme);
+    };
+    apply();
+    mq.addEventListener("change", apply);
+    return () => {
+      mq.removeEventListener("change", apply);
+      applyDocumentColorScheme(readStoredTheme(window.localStorage));
+    };
+  }, []);
 
   useEffect(() => {
     if (coolSec <= 0) return;
@@ -911,7 +944,7 @@ export function MobileChart() {
         <div className="m-head-top">
           <span className="m-coin" aria-hidden="true">₿</span>
           <div className="m-title" aria-label={`${symbol} symbol`}>
-            <strong>{titleFor(symbol)}</strong>
+            <strong>{mobileChartTitle(symbol)}</strong>
           </div>
           <span className={`live-dot ${status === "loading" ? "" : status}`} data-feed={status} aria-label={status === "online" ? "Live" : status} />
           <span className="m-quote" aria-label="Quote currency USDT">USDT</span>
@@ -924,12 +957,12 @@ export function MobileChart() {
 
       <div className="m-stage">
         <div ref={hostRef} className="m-chart" data-hidden={tab === "chart" ? "false" : "true"} aria-label={`${symbol} ${interval} chart`} />
+        {tab === "chart" && edgeTime && (
+          <div className="m-time-edge" data-time-edge style={{ background: chartPalette(scheme).background, color: chartPalette(scheme).text }} aria-hidden="true">{edgeTime}</div>
+        )}
         {showLiq && tab === "chart" && badges.map((badge) => (
           <span key={badge.id} className={`m-badge m-badge-${badge.role}`} style={{ top: badge.y }}>{badge.label}</span>
         ))}
-        {showLiq && boxes.length === 0 && tab === "chart" && (
-          <div className="m-empty" role="status" data-liq-empty="true" aria-label={liqNotice || "暂无符合条件的清算区"}>∅</div>
-        )}
         {feedError && tab === "chart" && <div className="m-feed-error" role="status">{feedError}</div>}
         {toast && <div className="m-toast" role="status">{toast}</div>}
         {tab === "chart" && showDrawings && (
@@ -990,17 +1023,17 @@ export function MobileChart() {
       {tab === "chart" && <div className="m-controls">
         <div className="m-scroll" role="group" aria-label="Symbols">
           {SYMBOLS.map((item) => (
-            <button key={item} type="button" className={`m-chip ${item === symbol ? "is-on" : ""}`} aria-pressed={item === symbol} onClick={() => switchMarket(item, interval)}>{item}</button>
+            <button key={item} type="button" className={`m-chip ${item === symbol ? "is-on" : ""}`} aria-label={`Symbol ${item}`} aria-pressed={item === symbol} onClick={() => switchMarket(item, interval)}>{item}</button>
           ))}
         </div>
         <div className="m-scroll" role="group" aria-label="Timeframe">
           {INTERVALS.map((item) => (
-            <button key={item.id} type="button" className={`m-chip ${item.id === interval ? "is-on" : ""}`} aria-pressed={item.id === interval} onClick={() => switchMarket(symbol, item.id)}>{item.label}</button>
+            <button key={item.id} type="button" className={`m-chip ${item.id === interval ? "is-on" : ""}`} aria-label={`Timeframe ${item.label}`} aria-pressed={item.id === interval} onClick={() => switchMarket(symbol, item.id)}>{item.label}</button>
           ))}
         </div>
         <div className="m-iconbar" role="toolbar" aria-label="Chart actions">
           <button type="button" className={`m-icon ${showDrawings ? "is-on" : ""}`} aria-label={showDrawings ? "Hide drawings" : "Show drawings"} aria-pressed={showDrawings} title="Drawings" onClick={() => setShowDrawings((value) => !value)}>✎</button>
-          <button type="button" className={`m-icon ${showLiq ? "is-on" : ""}`} aria-label={showLiq ? "Hide liquidation map" : "Show liquidation map"} aria-pressed={showLiq} title="Liquidation" data-action="liq" onClick={() => setShowLiq((value) => !value)}>▣</button>
+          <button type="button" className={`m-icon ${showLiq ? "is-on" : ""} ${mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "is-empty" : ""}`} data-liq-state={mobileLiqToggleState(showLiq, boxes.length).toggle} aria-label={mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "Liquidation map on, no zones" : showLiq ? "Hide liquidation map" : "Show liquidation map"} aria-pressed={showLiq} title={liqNotice ?? "Liquidation"} data-action="liq" onClick={() => setShowLiq((value) => !value)}>▣</button>
           <button type="button" className="m-icon" aria-label="刷新清算" title="Refresh liquidation" disabled={coolSec > 0} data-liq-refresh={coolSec > 0 ? "cooldown" : "idle"} onClick={() => void refreshZones()}>{coolSec > 0 ? coolSec : "↻"}</button>
           <button type="button" className="m-icon" aria-label="Create liquidation alert" title="Liquidation alert" onClick={armLiq}>⚑</button>
           <button type="button" className="m-icon" aria-label="Open alerts" title="Alerts" data-action="alerts" onClick={showAlerts}>🔔</button>
@@ -1011,8 +1044,8 @@ export function MobileChart() {
       </div>}
 
       <nav className="m-tabs" aria-label="Sections">
-        <button type="button" className={tab === "chart" ? "is-on" : ""} aria-current={tab === "chart" ? "page" : undefined} onClick={() => setTab("chart")}>Chart</button>
-        <button type="button" className={tab === "alerts" ? "is-on" : ""} aria-current={tab === "alerts" ? "page" : undefined} onClick={showAlerts}>
+        <button type="button" className={tab === "chart" ? "is-on" : ""} aria-label="Chart" aria-current={tab === "chart" ? "page" : undefined} onClick={() => setTab("chart")}>Chart</button>
+        <button type="button" className={tab === "alerts" ? "is-on" : ""} aria-label="Alerts" aria-current={tab === "alerts" ? "page" : undefined} onClick={showAlerts}>
           Alerts
           {unread > 0 ? <span className="m-tab-count" data-unread={unread}>{unread}</span> : null}
         </button>

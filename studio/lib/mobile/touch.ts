@@ -241,7 +241,7 @@ type BandLike = Pick<LiqBand, "lo" | "hi" | "side" | "liq_m"> & { risk?: unknown
 
 /**
  * Short liquidations (resistance) only above the live price. Long liquidations (support) only below it.
- * Empty input yields an empty list so the chart can show ∅ instead of failing.
+ * Empty input yields an empty list. The chart draws nothing over the candles in that case.
  */
 export function selectMobileLiqBoxes(zones: readonly ZoneLike[], bands: readonly BandLike[], price: number): MobileLiqBox[] {
   if (!finite(price) || !(price > 0)) return [];

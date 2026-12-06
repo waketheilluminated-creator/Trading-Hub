@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { MOBILE_THEME_BOOTSTRAP, MOBILE_THEME_DARK, MOBILE_THEME_LIGHT } from "@/lib/mobile/chrome.ts";
 import "./mobile.css";
 import { MobileChart } from "./mobile-chart";
 
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "Trading Hub",
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
   },
   icons: { icon: "/favicon.svg", apple: "/apple-touch-icon.png" },
 };
@@ -18,10 +19,18 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#131722",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: MOBILE_THEME_LIGHT },
+    { media: "(prefers-color-scheme: dark)", color: MOBILE_THEME_DARK },
+  ],
 };
 
 /** Page 1 of the mobile chart. Indicator source editing is not part of this screen. */
 export default function MobilePage() {
-  return <MobileChart />;
+  return (
+    <>
+      <script id="th-mobile-theme" dangerouslySetInnerHTML={{ __html: MOBILE_THEME_BOOTSTRAP }} />
+      <MobileChart />
+    </>
+  );
 }
