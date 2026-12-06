@@ -16,15 +16,22 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { KeyLevelsLadder } from "@/components/key-levels-ladder";
 import { fitChartView } from "@/lib/chart-fit.ts";
-import { KEY_LEVELS_POLL_MS, buildKeyLevelLadder, parseKeyLevelsSnapshot, type KeyLevelsSnapshot } from "@/lib/key-levels.ts";
+import { KEY_LEVELS_POLL_MS, parseKeyLevelsSnapshot, type KeyLevelsSnapshot } from "@/lib/key-levels.ts";
 import { candleThemeOptions, chartPalette, chartThemeOptions } from "@/lib/chart-theme.ts";
 import { LIQ_HEATMAP_POLL_MS, loadLiqHeatmapBands, requestLiqRefresh, type LiqBand, type LiqZone } from "@/lib/liq-heatmap.ts";
 import { LiqHeatmapPrimitive } from "@/lib/liq-heatmap-primitive.ts";
 import { inferTickFromCandles, precisionFromTick, priceFormatForTick } from "@/lib/price-precision.ts";
 import { applyDocumentColorScheme, currentDocumentTheme, readStoredTheme, subscribeTheme, type ThemeName } from "@/lib/theme.ts";
-import { formatMobileAxisTime, mobileChartTitle, mobileLiqToggleState, mobileThemeFromScheme } from "@/lib/mobile/chrome.ts";
+import { formatMobileAxisTime, mobileChartTitle, mobileLiqToggleState, mobileThemeFromScheme, readMobileToolbarOpen, writeMobileToolbarOpen } from "@/lib/mobile/chrome.ts";
+import {
+  MOBILE_KEY_LEVEL_DEFAULTS,
+  mobileKeyLevelLines,
+  readMobileKeyLevelToggles,
+  writeMobileKeyLevelToggles,
+  type MobileKeyLevelToggles,
+} from "@/lib/mobile/key-level-lines.ts";
+import { MobileKeyLevelPrimitive } from "@/lib/mobile/key-level-primitive.ts";
 import { createMobileAlertSound, type MobileAlertSound } from "@/lib/mobile-alert-sound.ts";
 import {
   applyTap,
@@ -44,9 +51,7 @@ import {
 } from "@/lib/mobile/drawings.ts";
 import { MobileDrawingPrimitive, previewDrawing } from "@/lib/mobile/drawing-primitive.ts";
 import {
-  formatAlertPrice,
   selectMobileLiqBoxes,
-  stackBadgeYs,
   type MobileLiqBox,
   type TouchFire,
 } from "@/lib/mobile/touch.ts";
@@ -102,7 +107,6 @@ const TOOLS: { id: MobileTool; label: string }[] = [
 
 type FeedStatus = "loading" | "online" | "polling" | "error";
 type TabId = "chart" | "alerts";
-type Badge = { id: string; y: number; label: string; role: "support" | "resistance" };
 
 const VENUES: MarketVenue[] = ["binance", "bybit", "okx", "bitget"];
 
@@ -216,6 +220,43 @@ function ToolGlyph({ tool }: { tool: MobileTool }) {
   }
 }
 
+type MobileGlyphName = "bell" | "pencil" | "liq" | "walls" | "clusters" | "pain" | "refresh" | "flag" | "undo" | "redo" | "fit" | "chart";
+
+function MobileGlyph({ name }: { name: MobileGlyphName }) {
+  const common = { width: 18, height: 18, viewBox: "0 0 18 18", fill: "none", "aria-hidden": true as const };
+  const stroke = { stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  switch (name) {
+    case "bell":
+      return <svg {...common}><path {...stroke} d="M9 3.2a3.6 3.6 0 0 1 3.6 3.6v2.1l1.1 1.7H4.3l1.1-1.7V6.8A3.6 3.6 0 0 1 9 3.2Z" /><path {...stroke} d="M7.5 13.6a1.5 1.5 0 0 0 3 0" /></svg>;
+    case "pencil":
+      return <svg {...common}><path {...stroke} d="m11.4 3.2 3.4 3.4L6.6 14.8H3.2v-3.4L11.4 3.2Z" /></svg>;
+    case "liq":
+      return <svg {...common}><rect {...stroke} x="3.2" y="3.2" width="11.6" height="11.6" rx="1.4" /></svg>;
+    case "walls":
+      return <svg {...common}><path {...stroke} d="M3 6.5h8M3 11.5h12" /><circle cx="13.2" cy="6.5" r="1.2" fill="currentColor" /><circle cx="7.2" cy="11.5" r="1.2" fill="currentColor" /></svg>;
+    case "clusters":
+      return <svg {...common}><path {...stroke} d="M3 5h7M3 9h12M3 13h9" /></svg>;
+    case "pain":
+      return <svg {...common}><circle {...stroke} cx="9" cy="9" r="3.2" /><path {...stroke} d="M9 2.8v2.2M9 13v2.2M2.8 9h2.2M13 9h2.2" /></svg>;
+    case "refresh":
+      return <svg {...common}><path {...stroke} d="M14.4 9.2A5.4 5.4 0 1 1 12.8 4.6" /><path {...stroke} d="M12.4 2.6v3.1h3.1" /></svg>;
+    case "flag":
+      return <svg {...common}><path {...stroke} d="M4.8 15.4V3.2h7.4L11 5.8l1.2 2.6H4.8" /></svg>;
+    case "undo":
+      return <svg {...common}><path {...stroke} d="M7 6.4H3.4V2.8" /><path {...stroke} d="M3.8 6.4a5.6 5.6 0 1 1 1.1 6.4" /></svg>;
+    case "redo":
+      return <svg {...common}><path {...stroke} d="M11 6.4h3.6V2.8" /><path {...stroke} d="M14.2 6.4a5.6 5.6 0 1 0-1.1 6.4" /></svg>;
+    case "fit":
+      return <svg {...common}><path {...stroke} d="M3.4 7V3.4H7M11 3.4h3.6V7M14.6 11v3.6H11M7 14.6H3.4V11" /></svg>;
+    case "chart":
+      return <svg {...common}><rect {...stroke} x="3.2" y="3.2" width="11.6" height="11.6" rx="1.2" /><path {...stroke} d="M3.2 9h11.6M9 3.2v11.6" /></svg>;
+    default: {
+      const neverName: never = name;
+      return neverName;
+    }
+  }
+}
+
 export function MobileChart() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -231,7 +272,7 @@ export function MobileChart() {
   const selectedRef = useRef<string | null>(null);
   const showDrawingsRef = useRef(true);
   const showLiqRef = useRef(true);
-  const layoutRef = useRef<() => void>(() => {});
+  const levelRef = useRef<MobileKeyLevelPrimitive | null>(null);
   const boxesRef = useRef<MobileLiqBox[]>([]);
   const cooldownRef = useRef<Record<string, number>>({});
   const soundRef = useRef<MobileAlertSound | null>(null);
@@ -253,14 +294,16 @@ export function MobileChart() {
   const [status, setStatus] = useState<FeedStatus>("loading");
   const [feedError, setFeedError] = useState<string | null>(null);
   const [tool, setTool] = useState<MobileTool>("select");
-  const [toolbarOpen, setToolbarOpen] = useState(true);
+  const [toolbarOpen, setToolbarOpen] = useState(false);
   const [drawings, setDrawings] = useState<MobileDrawing[]>([]);
   const [history, setHistory] = useState<DrawingHistory>(() => historyInit([]));
   const [draft, setDraft] = useState<MobileDraft>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [preview, setPreview] = useState<MobileDrawing | null>(null);
   const [showLiq, setShowLiq] = useState(true);
-  const [showKeyLevels, setShowKeyLevels] = useState(false);
+  const [showWalls, setShowWalls] = useState(MOBILE_KEY_LEVEL_DEFAULTS.walls);
+  const [showClusters, setShowClusters] = useState(MOBILE_KEY_LEVEL_DEFAULTS.clusters);
+  const [showMaxPain, setShowMaxPain] = useState(MOBILE_KEY_LEVEL_DEFAULTS.maxPain);
   const [keyLevels, setKeyLevels] = useState<KeyLevelsSnapshot | null>(null);
   const [showDrawings, setShowDrawings] = useState(true);
   const [alertsOn] = useState(true);
@@ -280,7 +323,6 @@ export function MobileChart() {
   const [coolSec, setCoolSec] = useState(0);
   const [tab, setTab] = useState<TabId>("chart");
   const [toast, setToast] = useState<string | null>(null);
-  const [badges, setBadges] = useState<Badge[]>([]);
   const [now, setNow] = useState(0);
 
   syncEdgeRef.current = () => {
@@ -315,21 +357,6 @@ export function MobileChart() {
   }, [candles]);
   const selected = drawings.find((drawing) => drawing.id === selectedId) ?? null;
 
-  const layoutBadges = useCallback(() => {
-    const series = candleRef.current;
-    const host = hostRef.current;
-    if (!series || !host || !showLiqRef.current) { setBadges([]); return; }
-    const height = host.clientHeight || 0;
-    const rows = boxesRef.current.flatMap((box) => {
-      const y = series.priceToCoordinate((box.lo + box.hi) / 2);
-      if (y == null || !Number.isFinite(y)) return [];
-      const edge = box.role === "support" ? box.hi : box.lo;
-      return [{ id: box.id, y, label: formatAlertPrice(edge), role: box.role }];
-    });
-    const ys = stackBadgeYs(rows.map((row) => row.y), 18, 12, Math.max(12, height - 28));
-    setBadges(rows.map((row, index) => ({ ...row, y: ys[index] ?? row.y })));
-  }, []);
-
   const paintReplace = useCallback((next: MarketCandle[]) => {
     const series = candleRef.current;
     const chart = chartRef.current;
@@ -343,8 +370,7 @@ export function MobileChart() {
       series.priceScale().setVisibleRange(focus);
       focusRef.current = null;
     }
-    layoutBadges();
-  }, [layoutBadges]);
+  }, []);
 
   const paintTick = useCallback((next: MarketCandle) => {
     candleRef.current?.update(toCandle(next));
@@ -360,13 +386,44 @@ export function MobileChart() {
     showDrawingsRef.current = showDrawings;
     showLiqRef.current = showLiq;
     boxesRef.current = boxes;
-    layoutRef.current = layoutBadges;
     tabRef.current = tab;
     soundOnRef.current = soundOn;
     notifyOnRef.current = notifyOn;
     candlesRef.current = candles;
     bookRef.current = book;
-  }, [symbol, interval, tool, draft, drawings, selectedId, showDrawings, showLiq, boxes, layoutBadges, tab, soundOn, notifyOn, candles, book]);
+  }, [symbol, interval, tool, draft, drawings, selectedId, showDrawings, showLiq, boxes, tab, soundOn, notifyOn, candles, book]);
+
+  useEffect(() => {
+    // After paint, so the server HTML stays collapsed and hydration matches.
+    const frame = window.requestAnimationFrame(() => setToolbarOpen(readMobileToolbarOpen(window.localStorage)));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const stored = readMobileKeyLevelToggles(window.localStorage);
+      setShowWalls(stored.walls);
+      setShowClusters(stored.clusters);
+      setShowMaxPain(stored.maxPain);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  function toggleKeyLevel(key: keyof MobileKeyLevelToggles) {
+    const next = { walls: showWalls, clusters: showClusters, maxPain: showMaxPain, [key]: !(key === "walls" ? showWalls : key === "clusters" ? showClusters : showMaxPain) };
+    writeMobileKeyLevelToggles(window.localStorage, next);
+    setShowWalls(next.walls);
+    setShowClusters(next.clusters);
+    setShowMaxPain(next.maxPain);
+  }
+
+  function toggleToolbar() {
+    setToolbarOpen((open) => {
+      const next = !open;
+      writeMobileToolbarOpen(window.localStorage, next);
+      return next;
+    });
+  }
 
   function commitDrawings(next: MobileDrawing[]) {
     drawingsRef.current = next;
@@ -645,12 +702,15 @@ export function MobileChart() {
     const series = chart.addSeries(CandlestickSeries, { ...candleThemeOptions(currentDocumentTheme()), borderVisible: false, priceLineVisible: true });
     series.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
     const liq = new LiqHeatmapPrimitive();
+    const levels = new MobileKeyLevelPrimitive();
     const draws = new MobileDrawingPrimitive();
     series.attachPrimitive(liq);
+    series.attachPrimitive(levels);
     series.attachPrimitive(draws);
     chartRef.current = chart;
     candleRef.current = series;
     liqRef.current = liq;
+    levelRef.current = levels;
     drawRef.current = draws;
     soundRef.current = createMobileAlertSound();
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -698,7 +758,6 @@ export function MobileChart() {
       setPreview(created ? previewDrawing(created) : null);
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-      layoutRef.current();
       syncEdgeRef.current();
     });
 
@@ -799,7 +858,7 @@ export function MobileChart() {
   }, [showLiq, symbol]);
 
   useEffect(() => {
-    if (!showKeyLevels) return;
+    if (!showWalls && !showClusters && !showMaxPain) return;
     let active = true;
     const load = () => {
       fetch(`/api/key-levels?symbol=${encodeURIComponent(symbol)}`)
@@ -814,7 +873,15 @@ export function MobileChart() {
     void load();
     const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, [showKeyLevels, symbol]);
+  }, [showWalls, showClusters, showMaxPain, symbol]);
+
+  useEffect(() => {
+    const live = candles.length ? candles[candles.length - 1].close : 0;
+    const lines = keyLevels && keyLevels.symbol === symbol
+      ? mobileKeyLevelLines(keyLevels, { walls: showWalls, clusters: showClusters, maxPain: showMaxPain })
+      : [];
+    levelRef.current?.setLines(lines, live);
+  }, [showWalls, showClusters, showMaxPain, keyLevels, candles, symbol]);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
@@ -861,8 +928,7 @@ export function MobileChart() {
     liqRef.current?.setBands([]);
     const anchor = candles.length ? candles[candles.length - 1].time as Time : null;
     liqRef.current?.setZones(showLiq ? boxes.map((box) => toLiqZone(box, price)) : [], anchor, null);
-    layoutBadges();
-  }, [showLiq, boxes, candles, price, layoutBadges]);
+  }, [showLiq, boxes, candles, price]);
 
   useEffect(() => {
     drawRef.current?.setState(showDrawings ? drawings : [], showDrawings ? selectedId : null, showDrawings ? preview : null);
@@ -977,30 +1043,16 @@ export function MobileChart() {
         </div>
       </header>
 
-      <div className="m-stage">
+      <div className="m-stage" data-key-lines={keyLevels && keyLevels.symbol === symbol ? mobileKeyLevelLines(keyLevels, { walls: showWalls, clusters: showClusters, maxPain: showMaxPain }).length : 0}>
         <div ref={hostRef} className="m-chart" data-hidden={tab === "chart" ? "false" : "true"} aria-label={`${symbol} ${interval} chart`} />
-        {showKeyLevels && tab === "chart" && keyLevels && keyLevels.symbol === symbol && (
-          <KeyLevelsLadder
-            rows={buildKeyLevelLadder({
-              markPrice: keyLevels.markPrice,
-              clusters: keyLevels.clusters,
-              maxPain: keyLevels.maxPain,
-              walls: keyLevels.walls,
-            })}
-            asOf={keyLevels.asOf}
-          />
-        )}
         {tab === "chart" && edgeTime && (
           <div className="m-time-edge" data-time-edge style={{ background: chartPalette(scheme).background, color: chartPalette(scheme).text }} aria-hidden="true">{edgeTime}</div>
         )}
-        {showLiq && tab === "chart" && badges.map((badge) => (
-          <span key={badge.id} className={`m-badge m-badge-${badge.role}`} style={{ top: badge.y }}>{badge.label}</span>
-        ))}
         {feedError && tab === "chart" && <div className="m-feed-error" role="status">{feedError}</div>}
         {toast && <div className="m-toast" role="status">{toast}</div>}
         {tab === "chart" && showDrawings && (
           <div className={`m-tools ${toolbarOpen ? "" : "is-collapsed"}`} role="toolbar" aria-label="Drawing tools">
-            <button type="button" className="m-tool" aria-label={toolbarOpen ? "Collapse drawing tools" : "Expand drawing tools"} title={toolbarOpen ? "Collapse" : "Expand"} onClick={() => setToolbarOpen((open) => !open)}>
+            <button type="button" className="m-tool" aria-label={toolbarOpen ? "Collapse drawing tools" : "Expand drawing tools"} title={toolbarOpen ? "Collapse" : "Expand"} onClick={toggleToolbar}>
               <span aria-hidden="true">{toolbarOpen ? "⌃" : "⌄"}</span>
             </button>
             {toolbarOpen && TOOLS.map((item) => (
@@ -1018,7 +1070,7 @@ export function MobileChart() {
             {selected.type === "trend-line" && (
               <button type="button" className={`m-tool ${selected.ray ? "is-on" : ""}`} aria-label={selected.ray ? "Stop ray extension" : "Extend trendline as ray"} aria-pressed={selected.ray} title="Ray" onClick={() => patchSelected((drawing) => drawing.type === "trend-line" ? { ...drawing, ray: !drawing.ray } : drawing)}>↗</button>
             )}
-            <button type="button" className={`m-tool ${selected.alert ? "is-on" : ""}`} aria-label="Create alert from drawing" aria-pressed={selected.alert} title="Alert" onClick={() => armDrawing(selected)}>🔔</button>
+            <button type="button" className={`m-tool ${selected.alert ? "is-on" : ""}`} aria-label="Create alert from drawing" aria-pressed={selected.alert} title="Alert" onClick={() => armDrawing(selected)}><MobileGlyph name="bell" /></button>
             <button type="button" className="m-tool" aria-label="Delete drawing" title="Delete" onClick={() => patchSelected(() => null)}>✕</button>
           </div>
         )}
@@ -1065,21 +1117,24 @@ export function MobileChart() {
           ))}
         </div>
         <div className="m-iconbar" role="toolbar" aria-label="Chart actions">
-          <button type="button" className={`m-icon ${showDrawings ? "is-on" : ""}`} aria-label={showDrawings ? "Hide drawings" : "Show drawings"} aria-pressed={showDrawings} title="Drawings" onClick={() => setShowDrawings((value) => !value)}>✎</button>
-          <button type="button" className={`m-icon ${showLiq ? "is-on" : ""} ${mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "is-empty" : ""}`} data-liq-state={mobileLiqToggleState(showLiq, boxes.length).toggle} aria-label={mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "Liquidation map on, no zones" : showLiq ? "Hide liquidation map" : "Show liquidation map"} aria-pressed={showLiq} title={liqNotice ?? "Liquidation"} data-action="liq" onClick={() => setShowLiq((value) => !value)}>▣</button>
-          <button type="button" className={`m-icon ${showKeyLevels ? "is-on" : ""}`} aria-label={showKeyLevels ? "Hide key levels" : "Show key levels"} aria-pressed={showKeyLevels} title="Key levels" data-action="key-levels" onClick={() => setShowKeyLevels((value) => !value)}>▤</button>
-          <button type="button" className="m-icon" aria-label="刷新清算" title="Refresh liquidation" disabled={coolSec > 0} data-liq-refresh={coolSec > 0 ? "cooldown" : "idle"} onClick={() => void refreshZones()}>{coolSec > 0 ? coolSec : "↻"}</button>
-          <button type="button" className="m-icon" aria-label="Create liquidation alert" title="Liquidation alert" onClick={armLiq}>⚑</button>
-          <button type="button" className="m-icon" aria-label="Open alerts" title="Alerts" data-action="alerts" onClick={showAlerts}>🔔</button>
-          <button type="button" className="m-icon" aria-label="Undo" title="Undo" disabled={history.past.length === 0} onClick={undo}>↶</button>
-          <button type="button" className="m-icon" aria-label="Redo" title="Redo" disabled={history.future.length === 0} onClick={redo}>↷</button>
-          <button type="button" className="m-icon" aria-label="Fit chart" title="Fit" data-action="fit" onClick={() => fitChartView(chartRef.current)}>⤢</button>
+          <button type="button" className={`m-icon ${showDrawings ? "is-on" : ""}`} aria-label={showDrawings ? "Hide drawings" : "Show drawings"} aria-pressed={showDrawings} title="Drawings" onClick={() => setShowDrawings((value) => !value)}><MobileGlyph name="pencil" /></button>
+          <button type="button" className={`m-icon ${showLiq ? "is-on" : ""} ${mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "is-empty" : ""}`} data-liq-state={mobileLiqToggleState(showLiq, boxes.length).toggle} aria-label={mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "Liquidation map on, no zones" : showLiq ? "Hide liquidation map" : "Show liquidation map"} aria-pressed={showLiq} title={liqNotice ?? "Liquidation"} data-action="liq" onClick={() => setShowLiq((value) => !value)}><MobileGlyph name="liq" /></button>
+          <button type="button" className={`m-icon ${showWalls ? "is-on" : ""}`} aria-label={showWalls ? "Hide buy and sell walls" : "Show buy and sell walls"} aria-pressed={showWalls} title="Walls" data-action="key-walls" onClick={() => toggleKeyLevel("walls")}><MobileGlyph name="walls" /></button>
+          <button type="button" className={`m-icon ${showClusters ? "is-on" : ""}`} aria-label={showClusters ? "Hide liquidation clusters" : "Show liquidation clusters"} aria-pressed={showClusters} title="Clusters" data-action="key-clusters" onClick={() => toggleKeyLevel("clusters")}><MobileGlyph name="clusters" /></button>
+          <button type="button" className={`m-icon ${showMaxPain ? "is-on" : ""}`} aria-label={showMaxPain ? "Hide options max pain" : "Show options max pain"} aria-pressed={showMaxPain} title="Max pain" data-action="key-pain" onClick={() => toggleKeyLevel("maxPain")}><MobileGlyph name="pain" /></button>
+          <button type="button" className="m-icon" aria-label="刷新清算" title="Refresh liquidation" disabled={coolSec > 0} data-liq-refresh={coolSec > 0 ? "cooldown" : "idle"} onClick={() => void refreshZones()}>{coolSec > 0 ? coolSec : <MobileGlyph name="refresh" />}</button>
+          <button type="button" className="m-icon" aria-label="Create liquidation alert" title="Liquidation alert" onClick={armLiq}><MobileGlyph name="flag" /></button>
+          <button type="button" className="m-icon" aria-label="Open alerts" title="Alerts" data-action="alerts" onClick={showAlerts}><MobileGlyph name="bell" /></button>
+          <button type="button" className="m-icon" aria-label="Undo" title="Undo" disabled={history.past.length === 0} onClick={undo}><MobileGlyph name="undo" /></button>
+          <button type="button" className="m-icon" aria-label="Redo" title="Redo" disabled={history.future.length === 0} onClick={redo}><MobileGlyph name="redo" /></button>
+          <button type="button" className="m-icon" aria-label="Fit chart" title="Fit" data-action="fit" onClick={() => fitChartView(chartRef.current)}><MobileGlyph name="fit" /></button>
         </div>
       </div>}
 
       <nav className="m-tabs" aria-label="Sections">
-        <button type="button" className={tab === "chart" ? "is-on" : ""} aria-label="Chart" aria-current={tab === "chart" ? "page" : undefined} onClick={() => setTab("chart")}>Chart</button>
+        <button type="button" className={tab === "chart" ? "is-on" : ""} aria-label="Chart" aria-current={tab === "chart" ? "page" : undefined} onClick={() => setTab("chart")}><MobileGlyph name="chart" />Chart</button>
         <button type="button" className={tab === "alerts" ? "is-on" : ""} aria-label="Alerts" aria-current={tab === "alerts" ? "page" : undefined} onClick={showAlerts}>
+          <MobileGlyph name="bell" />
           Alerts
           {unread > 0 ? <span className="m-tab-count" data-unread={unread}>{unread}</span> : null}
         </button>

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { access } from "node:fs/promises";
 import test from "node:test";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -17,7 +18,7 @@ test("mobile page is an installable standalone PWA without Pine", () => {
   const worker = read("../public/sw.js");
   assert.match(page, /appleWebApp:\s*\{[^}]*capable:\s*true/);
   assert.match(page, /manifest:\s*"\/manifest\.webmanifest"/);
-  assert.match(page, /viewportFit:\s*"cover"/);
+  assert.match(page, /mobileViewportWidth\(/);
   assert.doesNotMatch(page, /pine/i);
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.start_url, "/mobile");
@@ -57,7 +58,7 @@ test("mobile overlay toggles never rescale the chart", () => {
   const src = read("../app/mobile/mobile-chart.tsx");
   assert.match(src, /fitChartView\(/);
   assert.doesNotMatch(src, /HistogramSeries|priceScaleId:\s*"volume"|Vol ·/);
-  for (const toggle of ["showLiq", "showDrawings", "alertsOn", "showKeyLevels"]) {
+  for (const toggle of ["showLiq", "showDrawings", "alertsOn", "showWalls", "showClusters", "showMaxPain"]) {
     const bodies = effectsDependingOn(src, toggle);
     assert.ok(bodies.length > 0, `${toggle} drives an effect`);
     for (const body of bodies) {
@@ -69,4 +70,76 @@ test("mobile overlay toggles never rescale the chart", () => {
   }
   assert.doesNotMatch(read("../lib/mobile/drawing-primitive.ts"), /autoscaleInfo/);
   assert.doesNotMatch(read("../lib/liq-heatmap-primitive.ts"), /autoscaleInfo/);
+});
+
+test("drawing toolbar starts collapsed and chart actions are inline svg", () => {
+  const chart = read("../app/mobile/mobile-chart.tsx");
+  const css = read("../app/mobile/mobile.css");
+  assert.match(chart, /const \[toolbarOpen, setToolbarOpen\] = useState\(false\)/);
+  assert.match(chart, /is-collapsed/);
+  const glyphs = ["🔔", "✎", "▣", "▤", "↻", "⚑", "↶", "↷", "⤢", "▦"];
+  for (const glyph of glyphs) assert.equal(chart.includes(glyph), false, glyph);
+  assert.equal(css.includes("▦"), false);
+  assert.equal(css.includes("🔔"), false);
+  assert.match(css, /\.m-tool:disabled, \.m-icon:disabled \{ opacity: 0\.4/);
+  assert.match(chart, /aria-label="Fit chart"/);
+  assert.match(chart, /aria-label="Undo"/);
+  assert.match(chart, /aria-label="Redo"/);
+  assert.match(chart, /aria-label="Create alert from drawing"/);
+  assert.match(chart, /width: 18, height: 18/);
+  assert.match(chart, /stroke="currentColor"/);
+});
+
+test("rendered mobile head has one viewport meta with viewport-fit=cover", async (t) => {
+  let renderToStaticMarkup;
+  let createElement;
+  let mergeViewport;
+  let ViewportHead;
+  let mobileViewportWidth;
+  try {
+    ({ renderToStaticMarkup } = await import("react-dom/server"));
+    ({ createElement } = await import("react"));
+    ({ mergeViewport, ViewportHead } = await import(new URL("../node_modules/vinext/dist/shims/metadata.js", import.meta.url).href));
+    ({ mobileViewportWidth } = await import("../lib/mobile/chrome.ts"));
+  } catch (error) {
+    t.skip(`rendered viewport check needs studio dependencies (${error instanceof Error ? error.message : error})`);
+    return;
+  }
+  const html = renderToStaticMarkup(createElement(ViewportHead, {
+    viewport: mergeViewport([{ width: mobileViewportWidth(), initialScale: 1 }]),
+  }));
+  const metas = [...html.matchAll(/<meta\b[^>]*>/gi)].map((match) => match[0]).filter((tag) => /name="viewport"/.test(tag));
+  assert.equal(metas.length, 1, html);
+  assert.match(metas[0], /viewport-fit=cover/);
+  assert.match(metas[0], /width=device-width/);
+  assert.match(metas[0], /initial-scale=1/);
+  const css = read("../app/mobile/mobile.css");
+  const appRule = css.match(/\.m-app\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.doesNotMatch(appRule, /padding-top:\s*env\(safe-area-inset-top\)/);
+  assert.match(css, /\.m-head\s*\{[^}]*calc\(6px \+ env\(safe-area-inset-top\)\)/);
+  assert.match(css, /\.m-tabs\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom\)/);
+});
+
+test("rendered /mobile document has exactly one viewport-fit=cover meta", async (t) => {
+  const workerPath = new URL("../dist/server/index.js", import.meta.url);
+  try {
+    await access(workerPath);
+  } catch {
+    t.skip("vinext build output is absent");
+    return;
+  }
+  const workerUrl = new URL(workerPath.href);
+  workerUrl.searchParams.set("test", `${process.pid}-mobile-viewport`);
+  const app = (await import(workerUrl.href)).default;
+  const env = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } };
+  const context = { waitUntil() {}, passThroughOnException() {} };
+  const response = await app.fetch(new Request("http://localhost/mobile", { headers: { accept: "text/html" } }), env, context);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  const metas = [...html.matchAll(/<meta\b[^>]*>/gi)].map((match) => match[0]).filter((tag) => /\bname="viewport"/.test(tag));
+  assert.equal(metas.length, 1, metas.join("\n") || html.slice(0, 500));
+  assert.match(metas[0], /viewport-fit=cover/);
+  assert.match(html, /Expand drawing tools/);
+  assert.doesNotMatch(html, /data-tool=/);
+  assert.doesNotMatch(html, /[🔔✎▣▤↻⚑↶↷⤢▦]/);
 });

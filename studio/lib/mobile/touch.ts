@@ -277,16 +277,3 @@ export function selectMobileLiqBoxes(zones: readonly ZoneLike[], bands: readonly
   }
   return mergeAdjacentExtreme([...fromZones, ...fromBands]);
 }
-
-/** Push badge anchors apart so price-axis labels do not stack on the same pixel. */
-export function stackBadgeYs(ys: readonly number[], gap: number, min: number, max: number): number[] {
-  const out: number[] = [];
-  let cursor = min;
-  for (const y of ys) {
-    const desired = finite(y) ? y : cursor;
-    const placed = Math.min(max, Math.max(desired, cursor, min));
-    out.push(placed);
-    cursor = placed + (finite(gap) && gap > 0 ? gap : 0);
-  }
-  return out;
-}

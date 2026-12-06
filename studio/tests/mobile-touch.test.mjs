@@ -10,7 +10,6 @@ import {
   mergeAdjacentExtreme,
   rebindCooldown,
   selectMobileLiqBoxes,
-  stackBadgeYs,
   trendlineDomain,
   trendlinePriceAt,
 } from "../lib/mobile/touch.ts";
@@ -168,11 +167,10 @@ test("draws only short liquidations above price and long liquidations below, mer
   assert.deepEqual(selectMobileLiqBoxes([], [], price), []);
 });
 
-test("alert copy and badge stacking", () => {
+test("alert copy stays a price, not a badge stack", () => {
   assert.equal(formatAlertPrice(81392.1), "81,392");
   assert.equal(formatAlertPrice(79460), "79,460");
   assert.equal(formatTouchMessage({ target: "trendline", price: 81392.4, lo: null, hi: null }), "触碰趋势线 @ $81,392");
-  assert.deepEqual(stackBadgeYs([10, 12, 40], 16, 0, 200), [10, 26, 42]);
   assert.ok(defaultTouchTolerance(80_000) > 0);
   assert.ok(defaultTouchTolerance(0.00012) < 0.00012);
 });

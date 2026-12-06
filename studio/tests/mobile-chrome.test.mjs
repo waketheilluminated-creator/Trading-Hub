@@ -11,6 +11,9 @@ import {
   mobileChartTitle,
   mobileLiqToggleState,
   mobileThemeFromScheme,
+  mobileViewportWidth,
+  readMobileToolbarOpen,
+  writeMobileToolbarOpen,
 } from "../lib/mobile/chrome.ts";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -99,6 +102,13 @@ test("leftmost time label stays a full HH:mm instead of a clipped 00", () => {
   const chart = read("../app/mobile/mobile-chart.tsx");
   assert.match(chart, /data-time-edge/);
   assert.match(chart, /formatMobileAxisTime\(/);
+  const css = read("../app/mobile/mobile.css");
+  const edge = css.match(/\.m-time-edge\s*\{[^}]*\}/);
+  assert.ok(edge, "time-edge rule");
+  const height = Number(edge[0].match(/height:\s*(\d+)px/)?.[1]);
+  // Font size 10 time scale is 26px. A taller cover paints into the plot and over #tv-attr-logo.
+  assert.ok(height > 0 && height <= 26, `time cover height ${height}px overlaps the attribution logo`);
+  assert.doesNotMatch(chart, /attributionLogo:\s*false/);
 });
 
 test("icon-only mobile controls expose an accessible name", () => {
@@ -113,4 +123,23 @@ test("icon-only mobile controls expose an accessible name", () => {
   const chart = read("../app/mobile/mobile-chart.tsx");
   assert.match(chart, /aria-label="Chart"/);
   assert.match(chart, /aria-label="Alerts"/);
+});
+
+test("mobile viewport width keeps viewport-fit on the one meta vinext emits", () => {
+  assert.equal(mobileViewportWidth(), "device-width, viewport-fit=cover");
+});
+
+test("drawing toolbar preference defaults closed and ignores unreadable storage", () => {
+  assert.equal(readMobileToolbarOpen(null), false);
+  assert.equal(readMobileToolbarOpen({ getItem: () => null }), false);
+  assert.equal(readMobileToolbarOpen({ getItem: () => "0" }), false);
+  assert.equal(readMobileToolbarOpen({ getItem: () => "1" }), true);
+  assert.equal(readMobileToolbarOpen({ getItem: () => { throw new Error("denied"); } }), false);
+  const saved = new Map();
+  const storage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  writeMobileToolbarOpen(storage, true);
+  assert.equal(readMobileToolbarOpen(storage), true);
+  writeMobileToolbarOpen(storage, false);
+  assert.equal(readMobileToolbarOpen(storage), false);
+  assert.doesNotThrow(() => writeMobileToolbarOpen({ setItem: () => { throw new Error("denied"); } }, true));
 });

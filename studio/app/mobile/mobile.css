@@ -4,10 +4,9 @@
   flex-direction: column;
   background: var(--bg);
   color: var(--ink);
-  padding-top: env(safe-area-inset-top);
   overflow: hidden;
 }
-.m-head { min-width: 0; padding: 6px 12px 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.m-head { min-width: 0; padding: calc(6px + env(safe-area-inset-top)) 12px 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .m-head-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .m-coin { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: #f2a900; color: #1a1203; font-weight: 800; font-size: 13px; }
 .m-title { flex: 1; min-width: 0; padding: 0; color: inherit; text-align: left; }
@@ -18,7 +17,6 @@
 .m-up { color: #089981; font-size: 13px; }
 .m-down { color: #f23645; font-size: 13px; }
 .m-stage { position: relative; flex: 1; min-height: 0; min-width: 0; background: var(--bg); }
-.m-stage .key-levels { left: 8px; bottom: 8px; width: min(200px, 72%); max-height: 42%; }
 .m-chart { position: absolute; inset: 0; touch-action: none; }
 .m-chart[data-hidden="true"] { visibility: hidden; }
 .m-tools { position: absolute; z-index: 4; top: 8px; left: 8px; display: flex; flex-direction: column; gap: 1px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--panel) 94%, transparent); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.12); }
@@ -27,10 +25,7 @@
 .m-tool:disabled, .m-icon:disabled { opacity: 0.4; }
 .m-selection { position: absolute; z-index: 5; top: 8px; left: 56px; display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .m-selection input { width: 112px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
-.m-badge { position: absolute; z-index: 3; right: 0; transform: translateY(-50%); padding: 1px 5px; color: #fff; font: 600 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
-.m-badge-support { background: rgb(38, 166, 154); }
-.m-badge-resistance { background: rgb(239, 83, 80); }
-.m-time-edge { position: absolute; z-index: 2; left: 0; bottom: 0; height: 28px; min-width: 48px; padding: 0 6px; display: flex; align-items: center; font-size: 10px; line-height: 1; pointer-events: none; font-variant-numeric: tabular-nums; }
+.m-time-edge { position: absolute; z-index: 2; left: 0; bottom: 0; height: 26px; min-width: 48px; padding: 0 6px; display: flex; align-items: center; font-size: 10px; line-height: 1; pointer-events: none; font-variant-numeric: tabular-nums; }
 .m-icon.is-empty { box-shadow: inset 0 0 0 1px var(--faint); }
 .m-feed-error { position: absolute; z-index: 4; left: 58px; right: 10px; bottom: 8px; color: var(--red); font-size: 11px; }
 .m-toast { position: absolute; z-index: 6; top: 8px; left: 58px; right: 10px; padding: 8px 10px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 12px; }
@@ -60,9 +55,6 @@
 .m-section { margin: 14px 0 8px; font-size: 13px; }
 .m-tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); background: var(--panel); padding-bottom: env(safe-area-inset-bottom); }
 .m-tabs button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 8px; border: 0; background: transparent; color: var(--faint); font-size: 10px; cursor: pointer; }
-.m-tabs button::before { font-size: 16px; line-height: 1; }
-.m-tabs button:nth-child(1)::before { content: "▦"; }
-.m-tabs button:nth-child(2)::before { content: "🔔"; }
 .m-tabs button.is-on { color: var(--accent); font-weight: 700; }
 .m-tab-count { position: absolute; top: 2px; left: calc(50% + 8px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #f23645; color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; }
 .m-alerts { display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding: 8px 10px 10px; }
