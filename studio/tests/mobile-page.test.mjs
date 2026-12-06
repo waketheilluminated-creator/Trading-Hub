@@ -58,7 +58,7 @@ test("mobile overlay toggles never rescale the chart", () => {
   const src = read("../app/mobile/mobile-chart.tsx");
   assert.match(src, /fitChartView\(/);
   assert.doesNotMatch(src, /HistogramSeries|priceScaleId:\s*"volume"|Vol ·/);
-  for (const toggle of ["showLiq", "showDrawings", "alertsOn", "showKeyLevels"]) {
+  for (const toggle of ["showLiq", "showDrawings", "alertsOn", "showWalls", "showClusters", "showMaxPain"]) {
     const bodies = effectsDependingOn(src, toggle);
     assert.ok(bodies.length > 0, `${toggle} drives an effect`);
     for (const body of bodies) {
@@ -114,7 +114,9 @@ test("rendered mobile head has one viewport meta with viewport-fit=cover", async
   assert.match(metas[0], /width=device-width/);
   assert.match(metas[0], /initial-scale=1/);
   const css = read("../app/mobile/mobile.css");
-  assert.match(css, /\.m-app\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top\)/);
+  const appRule = css.match(/\.m-app\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.doesNotMatch(appRule, /padding-top:\s*env\(safe-area-inset-top\)/);
+  assert.match(css, /\.m-head\s*\{[^}]*calc\(6px \+ env\(safe-area-inset-top\)\)/);
   assert.match(css, /\.m-tabs\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom\)/);
 });
 

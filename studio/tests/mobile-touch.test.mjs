@@ -7,11 +7,9 @@ import {
   evaluateTouches,
   formatAlertPrice,
   formatTouchMessage,
-  capMobileBadges,
   mergeAdjacentExtreme,
   rebindCooldown,
   selectMobileLiqBoxes,
-  stackBadgeYs,
   trendlineDomain,
   trendlinePriceAt,
 } from "../lib/mobile/touch.ts";
@@ -169,60 +167,12 @@ test("draws only short liquidations above price and long liquidations below, mer
   assert.deepEqual(selectMobileLiqBoxes([], [], price), []);
 });
 
-test("alert copy and badge stacking", () => {
+test("alert copy stays a price, not a badge stack", () => {
   assert.equal(formatAlertPrice(81392.1), "81,392");
   assert.equal(formatAlertPrice(79460), "79,460");
   assert.equal(formatTouchMessage({ target: "trendline", price: 81392.4, lo: null, hi: null }), "触碰趋势线 @ $81,392");
-  assert.deepEqual(stackBadgeYs([10, 12, 40], 16, 0, 200), [10, 26, 42]);
   assert.ok(defaultTouchTolerance(80_000) > 0);
   assert.ok(defaultTouchTolerance(0.00012) < 0.00012);
-});
-
-test("badge stacking sorts by Y and keeps the original order", () => {
-  // Supports are passed before resistances, so Y is not ascending. Height 520 → max 492.
-  const wanted = [476, 271, 140, 114];
-  const placed = stackBadgeYs(wanted, 18, 12, 492);
-  assert.notDeepEqual(placed, [476, 492, 492, 492]);
-  assert.deepEqual(placed, [476, 271, 140, 114]);
-  assert.deepEqual(stackBadgeYs([100, 10, 18], 16, 0, 200), [100, 10, 26]);
-});
-
-test("at most three badges per side, strongest zones first", () => {
-  const rows = [
-    { id: "r1", role: "resistance", y: 10, strength: 1 },
-    { id: "r2", role: "resistance", y: 30, strength: 9 },
-    { id: "r3", role: "resistance", y: 50, strength: 4 },
-    { id: "r4", role: "resistance", y: 70, strength: 8 },
-    { id: "r5", role: "resistance", y: 90, strength: 2 },
-    { id: "s1", role: "support", y: 200, strength: 3 },
-    { id: "s2", role: "support", y: 220, strength: 7 },
-    { id: "s3", role: "support", y: 240, strength: 1 },
-    { id: "s4", role: "support", y: 260, strength: 6 },
-  ];
-  const picked = capMobileBadges(rows, 140).map((row) => row.id).sort();
-  assert.deepEqual(picked, ["r2", "r3", "r4", "s1", "s2", "s4"]);
-});
-
-test("without strength, the three badges nearest the mark are kept", () => {
-  const rows = [
-    { id: "a", role: "resistance", y: 10 },
-    { id: "b", role: "resistance", y: 40 },
-    { id: "c", role: "resistance", y: 80 },
-    { id: "d", role: "resistance", y: 200 },
-  ];
-  const picked = capMobileBadges(rows, 90).map((row) => row.id).sort();
-  assert.deepEqual(picked, ["a", "b", "c"]);
-});
-
-test("a badge is dropped instead of moving more than one badge height", () => {
-  assert.deepEqual(stackBadgeYs([0, 1, 2, 100], 18, 0, 400), [0, 18, null, 100]);
-});
-
-test("the last-price Y is a reserved slot badges cannot cover", () => {
-  assert.deepEqual(stackBadgeYs([50], 18, 40, 60, 50), [null]);
-  assert.deepEqual(stackBadgeYs([40], 18, 0, 400, 100), [40]);
-  const nudged = stackBadgeYs([100], 18, 0, 400, 100);
-  assert.ok(nudged[0] === 82 || nudged[0] === 118, `nudged to ${nudged[0]}`);
 });
 
 test("30m is a first-class chart interval for the mobile timeframe picker", () => {
