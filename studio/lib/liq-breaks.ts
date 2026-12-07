@@ -3,6 +3,7 @@
  * so candidates are the union of snapshots inside the lookback window and the current response.
  * Pushes still use fired_levels. Break rows do not.
  */
+import { LIQ_DISPLAY_PARSE_CAP, selectDisplayedLiqLevels } from "./key-levels.ts";
 import {
   hitDirection,
   liqClusterAlertMessage,
@@ -83,6 +84,33 @@ export function parseBreakSymbols(raw: string | undefined): string[] {
   return out;
 }
 
+/** How many strongest clusters on a side were pushed before the chart set grew past the top three. */
+export const LIQ_PUSH_RANK = 3;
+
+/**
+ * Absolute push floor. Unset or invalid keeps the previous policy: push a level only when its
+ * intensity is at least the third-largest cluster on that side (or the smallest, when fewer than three exist).
+ * `0` pushes every logged level. A positive value replaces the rank rule.
+ */
+export function parsePushMinUsd(raw: string | undefined): number | null {
+  if (raw == null || raw.trim() === "") return null;
+  const text = raw.trim();
+  if (!/^\d{1,15}(\.\d{1,4})?$/.test(text)) return null;
+  const value = Number(text);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return value;
+}
+
+export function pushIntensityFloor(levels: readonly BreakLevel[], side: BreakSide, configured: number | null): number {
+  if (configured != null) return configured;
+  const ranked = levels
+    .filter((level) => level.side === side && level.intensityUsd != null && level.intensityUsd > 0)
+    .map((level) => level.intensityUsd ?? 0)
+    .sort((left, right) => right - left);
+  if (ranked.length === 0) return Number.POSITIVE_INFINITY;
+  return ranked[Math.min(LIQ_PUSH_RANK - 1, ranked.length - 1)];
+}
+
 export function parseLookbackMinutes(raw: string | undefined): number {
   if (raw == null || raw.trim() === "") return DEFAULT_LOOKBACK_MINUTES;
   const text = raw.trim();
@@ -106,30 +134,23 @@ function asLevel(value: unknown, fallback: BreakSide): BreakLevel | null {
   return { price, side, intensityUsd };
 }
 
-function pushLevel(out: BreakLevel[], level: BreakLevel | null): void {
-  if (!level) return;
-  const match = out.find((item) => item.side === level.side && sameLiqLevel(item.price, level.price));
-  if (!match) {
-    out.push(level);
-    return;
-  }
-  if ((level.intensityUsd ?? -1) > (match.intensityUsd ?? -1)) {
-    match.price = level.price;
-    match.intensityUsd = level.intensityUsd;
-  }
-}
-
 export function clustersFromKeyLevels(body: unknown): BreakLevel[] {
   if (!body || typeof body !== "object") return [];
-  const clusters = (body as { clusters?: unknown }).clusters;
-  if (!clusters || typeof clusters !== "object" || Array.isArray(clusters)) return [];
+  const record = body as { clusters?: unknown; markPrice?: unknown };
+  const mark = finitePrice(record.markPrice);
+  const clusters = record.clusters;
+  if (!clusters || typeof clusters !== "object" || Array.isArray(clusters) || mark == null) return [];
   const row = clusters as { long?: unknown; short?: unknown; longTop?: unknown; shortTop?: unknown };
-  const out: BreakLevel[] = [];
-  pushLevel(out, asLevel(row.long, "long"));
-  pushLevel(out, asLevel(row.short, "short"));
-  if (Array.isArray(row.longTop)) for (const item of row.longTop.slice(0, 8)) pushLevel(out, asLevel(item, "long"));
-  if (Array.isArray(row.shortTop)) for (const item of row.shortTop.slice(0, 8)) pushLevel(out, asLevel(item, "short"));
-  return out;
+  const raw: BreakLevel[] = [];
+  const take = (value: unknown, fallback: BreakSide) => {
+    const level = asLevel(value, fallback);
+    if (level && level.intensityUsd != null && level.intensityUsd > 0) raw.push(level);
+  };
+  take(row.long, "long");
+  take(row.short, "short");
+  if (Array.isArray(row.longTop)) for (const item of row.longTop.slice(0, LIQ_DISPLAY_PARSE_CAP)) take(item, "long");
+  if (Array.isArray(row.shortTop)) for (const item of row.shortTop.slice(0, LIQ_DISPLAY_PARSE_CAP)) take(item, "short");
+  return selectDisplayedLiqLevels(raw, mark).map((level) => ({ price: level.price, side: level.side, intensityUsd: level.intensityUsd }));
 }
 
 export function candlesFromKlines(body: unknown): MinuteCandle[] {
@@ -210,6 +231,8 @@ export function planSymbolMinute(input: {
   markPrice?: number;
   log: boolean;
   push: boolean;
+  /** null keeps the top-three intensity floor. A number is an absolute USD floor, including 0. */
+  pushMinUsd?: number | null;
 }): { breaks: PlannedBreak[]; pushes: PlannedPush[]; snapshot: PlannedSnapshot | null } {
   const candles = [...input.candles].filter((candle) => candle.time > 0 && candle.close > 0).sort((left, right) => left.time - right.time);
   if (!SYMBOL.test(input.symbol) || candles.length === 0) return { breaks: [], pushes: [], snapshot: null };
@@ -224,6 +247,11 @@ export function planSymbolMinute(input: {
   const breaks: PlannedBreak[] = [];
   const pushes: PlannedPush[] = [];
   const fired = [...input.firedPrices];
+  const configured = input.pushMinUsd === undefined ? null : input.pushMinUsd;
+  const floor = {
+    long: pushIntensityFloor(levels, "long", configured),
+    short: pushIntensityFloor(levels, "short", configured),
+  };
   for (const candle of fresh) {
     const index = candles.findIndex((item) => item.time === candle.time);
     const prev = index > 0 ? candles[index - 1] : null;
@@ -249,7 +277,7 @@ export function planSymbolMinute(input: {
           snapshotId: before?.id ?? null,
         });
       }
-      if (input.push && !fired.some((price) => sameLiqLevel(price, level.price))) {
+      if (input.push && (level.intensityUsd ?? -1) >= floor[level.side] && !fired.some((price) => sameLiqLevel(price, level.price))) {
         fired.push(level.price);
         pushes.push({
           symbol: input.symbol,

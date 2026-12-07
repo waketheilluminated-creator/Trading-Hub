@@ -44,10 +44,11 @@ Deploy `supabase/functions/liq-push` as one bundle (`supabase functions deploy l
 | `APNS_TOPIC` | `com.wake.tradinghub` |
 | `APNS_ENV` | `development` or `production`. Must match the token's `aps-environment`. |
 | `LIQ_PUSH_SYMBOLS` | optional comma list. Default: `BTCUSDT,ETHUSDT,SOLUSDT,PYTHUSDT,ZECUSDT` |
+| `LIQ_PUSH_MIN_USD` | optional. Unset pushes only levels at least as large as the third-biggest cluster on that side. `0` pushes every logged chart level. See `studio/docs/liq-breaks.md`. |
 | `LIQ_PUSH_KEY_LEVELS_URL` | optional. Default `https://trading-hub-iota.vercel.app/api/key-levels` |
 | `LIQ_PUSH_KLINES_URL` | optional. Default `https://trading-hub-iota.vercel.app/api/klines` |
 
-Each minute the function loads the last two 1-minute Bybit closes for each symbol and the liquidation clusters from `/api/key-levels`. The push itself is Apple's HTTP/2 API. The Edge runtime's `fetch` negotiates HTTP/2 to `api.sandbox.push.apple.com` or `api.push.apple.com`. Do not put an HTTP/1.1-only proxy in front of that call. A cross from the previous close through a cluster price fires once. The fired price is stored in `fired_levels` with `scope = 'global'`. The next minute will not fire a price within 0.2% of a stored price. Apple `410` or `400` with `BadDeviceToken` sets that device row to `enabled = false`.
+Each minute the function loads the last two 1-minute Bybit closes for each symbol and the liquidation clusters from `/api/key-levels`. The push itself is Apple's HTTP/2 API. The Edge runtime's `fetch` negotiates HTTP/2 to `api.sandbox.push.apple.com` or `api.push.apple.com`. Do not put an HTTP/1.1-only proxy in front of that call. A cross from the previous close through a cluster price fires once, and only when the level meets the intensity floor in `studio/docs/liq-breaks.md`. The fired price is stored in `fired_levels` with `scope = 'global'`. The next minute will not fire a price within 0.2% of a stored price. Apple `410` or `400` with `BadDeviceToken` sets that device row to `enabled = false`.
 
 `APNS_ENV=development` sends only `development` tokens to `api.sandbox.push.apple.com`. `production` sends only `production` tokens to `api.push.apple.com`.
 
