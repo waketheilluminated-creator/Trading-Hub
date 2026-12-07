@@ -235,6 +235,7 @@ function rankClusters(levels: readonly Level[], side: "long" | "short", mark: nu
  * The band is 6% of the mark. Inside it, score is intensity times the fraction of the band still left,
  * so a slightly smaller nearer cluster beats a larger one at the edge.
  * A bin below half the side's peak never displaces that peak.
+ * A third-of-peak floor would catch the nearer 15:16 PENGU long and move the 14:10 ANT short off 127.8. Half stays.
  */
 export function pickKeyLevel(
   clusters: readonly LiqCluster[],

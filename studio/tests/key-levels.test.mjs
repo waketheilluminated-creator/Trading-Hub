@@ -881,6 +881,42 @@ test("the 13:16 public fixture reproduces the stored clusters and the cohort tri
   });
   assert.ok(Math.abs(fourthScore.legacy.globalShort.price - 48831) < 2);
   assert.ok(Math.abs(fourthScore.legacy.long.priceGap) < Math.abs(fourthScore.legacy.globalLong.priceGap));
+  const antThird = rows.find((row) => row.symbol === "ANTUSDT" && row.time === "2026-12-07T14:10:00Z");
+  const antThirdScore = scoreSnapshot({
+    mark: fixture.get("2026-12-07T14:10:00Z|ANTUSDT").mark,
+    asOf: Date.parse("2026-12-07T14:10:00Z"),
+    series: fixture.get("2026-12-07T14:10:00Z|ANTUSDT").series,
+    cgShort: antThird.cgShort,
+    cgShortUsd: antThird.cgShortUsd,
+    cgLong: antThird.cgLong,
+    cgLongUsd: antThird.cgLongUsd,
+  });
+  assert.ok(Math.abs(antThirdScore.legacy.short.price - 127.84) < 0.05);
+  const fifth = rows.find((row) => row.symbol === "PENGUUSDT" && row.time === "2026-12-07T15:16:00Z");
+  assert.equal(fifth.cgLong, 0.003379);
+  const fifthScore = scoreSnapshot({
+    mark: fixture.get("2026-12-07T15:16:00Z|PENGUUSDT").mark,
+    asOf: Date.parse("2026-12-07T15:16:00Z"),
+    series: fixture.get("2026-12-07T15:16:00Z|PENGUUSDT").series,
+    cgShort: fifth.cgShort,
+    cgShortUsd: fifth.cgShortUsd,
+    cgLong: fifth.cgLong,
+    cgLongUsd: fifth.cgLongUsd,
+  });
+  assert.ok(Math.abs(fifthScore.legacy.globalLong.price - 0.00319822) < 1e-8);
+  assert.ok(Math.abs(fifthScore.legacy.long.price - fifthScore.legacy.globalLong.price) < 1e-8);
+  const fifthAnt = rows.find((row) => row.symbol === "ANTUSDT" && row.time === "2026-12-07T15:16:00Z");
+  const fifthAntScore = scoreSnapshot({
+    mark: fixture.get("2026-12-07T15:16:00Z|ANTUSDT").mark,
+    asOf: Date.parse("2026-12-07T15:16:00Z"),
+    series: fixture.get("2026-12-07T15:16:00Z|ANTUSDT").series,
+    cgShort: fifthAnt.cgShort,
+    cgShortUsd: fifthAnt.cgShortUsd,
+    cgLong: fifthAnt.cgLong,
+    cgLongUsd: fifthAnt.cgLongUsd,
+  });
+  assert.ok(Math.abs(fifthAntScore.legacy.short.price - 126.58) < 0.02);
+  assert.ok(Math.abs(fifthAntScore.legacy.globalShort.price - 126.58) < 0.02);
 });
 
 test("symbols other than BTC, ETH, and SOL do not call kraken, gate, or bybit books", async () => {
