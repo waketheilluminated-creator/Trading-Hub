@@ -27,7 +27,8 @@ export const KEY_LEVEL_LEVERAGE_TIERS: readonly { lev: number; weight: number }[
   { lev: 100, weight: 0.15 },
 ];
 export const KEY_LEVELS_POLL_MS = 60_000;
-export const KEY_LEVELS_CACHE_MS = 60_000;
+/** Short enough that the minute job cannot store a mark from the previous minute. */
+export const KEY_LEVELS_CACHE_MS = 15_000;
 export const KEY_LEVELS_STORAGE_KEY = "th-key-levels";
 const MAX_INSTRUMENT_OI = 1e7;
 const SETTLEMENT_HOUR_UTC = 8;

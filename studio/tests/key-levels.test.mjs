@@ -11,6 +11,7 @@ import {
   KEY_LEVEL_WALL_BUCKET_PCT,
   KEY_LEVEL_WALLS_PER_SIDE,
   KEY_LEVEL_WINDOW_MS,
+  KEY_LEVELS_CACHE_MS,
   buildKeyLevelLadder,
   KEY_LEVEL_PROXIMITY,
   KEY_LEVEL_PROXIMITY_FLOOR,
@@ -569,6 +570,29 @@ test("ETH keeps max pain and SOL skips Deribit without dropping clusters or wall
   assert.equal(calls.some((url) => url.includes("pair=XBT/USD") || url.includes("manepa")), false);
 });
 
+test("the minute job cannot store a key-levels mark cached from the previous minute", async () => {
+  assert.ok(KEY_LEVELS_CACHE_MS <= 15_000);
+  const route = readFileSync(new URL("../app/api/key-levels/route.ts", import.meta.url), "utf8");
+  assert.match(route, /no-store/);
+  assert.doesNotMatch(route, /s-maxage/);
+  const stale = {
+    symbol: "BTCUSDT",
+    markPrice: 116.6,
+    asOf: "2026-12-07T14:42:00.000Z",
+    clusters: { long: null, short: null, longTop: [], shortTop: [] },
+    maxPain: null,
+    walls: [],
+    venuesFailed: [],
+    method: "stale",
+  };
+  const cache = new Map([["BTCUSDT", { at: 0, snapshot: stale }]]);
+  const fetchImpl = async () => new Response("no", { status: 500 });
+  const kept = await loadKeyLevels("BTCUSDT", { fetchImpl, now: () => 10_000, cache });
+  assert.equal(kept?.markPrice, 116.6);
+  const refreshed = await loadKeyLevels("BTCUSDT", { fetchImpl, now: () => 16_000, cache });
+  assert.notEqual(refreshed?.markPrice, 116.6);
+});
+
 test("key levels route, toggle, and ladder stay off the chart scale", () => {
   const route = readFileSync(new URL("../app/api/key-levels/route.ts", import.meta.url), "utf8");
   const workspace = readFileSync(new URL("../app/trading-workspace.tsx", import.meta.url), "utf8");
@@ -844,6 +868,19 @@ test("the 13:16 public fixture reproduces the stored clusters and the cohort tri
   });
   assert.ok(Math.abs(penguScore.legacy.short.priceGap) < Math.abs(penguScore.legacy.globalShort.priceGap));
   assert.ok(Math.abs(penguScore.legacy.long.priceGap) < Math.abs(penguScore.legacy.globalLong.priceGap));
+  const fourth = rows.find((row) => row.symbol === "BTCUSDT" && row.time === "2026-12-07T14:44:00Z");
+  const fourthSnap = fixture.get("2026-12-07T14:44:00Z|BTCUSDT");
+  const fourthScore = scoreSnapshot({
+    mark: fourthSnap.mark,
+    asOf: Date.parse(fourthSnap.time),
+    series: fourthSnap.series,
+    cgShort: fourth.cgShort,
+    cgShortUsd: fourth.cgShortUsd,
+    cgLong: fourth.cgLong,
+    cgLongUsd: fourth.cgLongUsd,
+  });
+  assert.ok(Math.abs(fourthScore.legacy.globalShort.price - 48831) < 2);
+  assert.ok(Math.abs(fourthScore.legacy.long.priceGap) < Math.abs(fourthScore.legacy.globalLong.priceGap));
 });
 
 test("symbols other than BTC, ETH, and SOL do not call kraken, gate, or bybit books", async () => {

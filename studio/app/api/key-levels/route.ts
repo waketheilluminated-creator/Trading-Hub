@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   try {
     const snapshot = await loadKeyLevels(symbol);
     if (!snapshot) return Response.json({ error: "Key levels are unavailable." }, { status: 502 });
-    return Response.json(snapshot, { headers: { "Cache-Control": "public, max-age=30, s-maxage=45" } });
+    return Response.json(snapshot, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "Key levels are unavailable." }, { status: 502 });
   }
