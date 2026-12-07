@@ -29,6 +29,8 @@ npx cap sync ios
 
 Signing errors before a team is selected are expected. Do not commit a team id, provisioning profile, or certificate.
 
+Push alerts when the app is closed need an explicit App ID profile with the Push Notifications capability, `App.entitlements` (`aps-environment` = `development`), and the server setup in [docs/push.md](../docs/push.md). `App.entitlements.production` is not part of the target. Switch to it only for a production or TestFlight build.
+
 Status bar: `UIStatusBarStyleLightContent` (light icons on the dark `#131722` bar). Capacitor calls this style `DARK`. The status bar does not overlay the web view. The page already pads for the home indicator with `env(safe-area-inset-bottom)`.
 
 `NSUserNotificationsUsageDescription` is in `Info.plist`. iOS presents the system notification prompt from `UNUserNotificationCenter`; the string documents why the app asks.
@@ -61,6 +63,8 @@ npx cap sync ios
 8. TestFlight：目标选 **Any iOS Device (arm64)** → **Product → Archive** → **Distribute App** → **App Store Connect** → **Upload**。处理完成后，把自己加为内部测试员，用 TestFlight 安装。
 
 还没选 Team 时签名失败是正常的。不要提交 Team ID、描述文件或证书。
+
+App 关掉后仍要收到清算提醒时，必须用带 Push Notifications 的显式 App ID 描述文件，并带上 `App.entitlements`（`aps-environment` = `development`）。服务器环境变量和手动签名步骤见 [docs/push.md](../docs/push.md)。`App.entitlements.production` 没有挂到工程上，只在上架或 TestFlight 时改用。
 
 状态栏：`UIStatusBarStyleLightContent`（深色底 `#131722` 上的浅色图标）。Capacitor 里这个样式叫 `DARK`。状态栏不盖住网页。底部 Home 指示条由页面的 `env(safe-area-inset-bottom)` 留白。
 
