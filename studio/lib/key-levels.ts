@@ -8,11 +8,12 @@ export const KEY_LEVEL_BIN_PCT = 0.5;
 /** 24h key-level map. The 10x wing is about 9.5% from entry, outside this window. */
 export const KEY_LEVEL_MAX_DISTANCE = 0.08;
 /**
- * CoinGlass heatmap key levels default to ±3% of price.
- * A bin inside that band replaces the side's peak only when it is at least half
- * the peak, so a thin nearby bin cannot become the marker.
+ * CoinGlass key-level ranges step from ±1% to ±8%. ±3% leaves out the PENGU
+ * short that sits near 5.8% on every read so far. ±6% is the narrowest of those
+ * steps that includes it, and on 13:16, 13:40, and 14:10 it did not move any
+ * other reference side the wrong way. A bin still has to be half the peak.
  */
-export const KEY_LEVEL_PROXIMITY = 0.03;
+export const KEY_LEVEL_PROXIMITY = 0.06;
 export const KEY_LEVEL_PROXIMITY_FLOOR = 0.5;
 export const KEY_LEVEL_WALL_BAND = 0.1;
 /** Sum resting size across ticks this close before ranking a wall. */
@@ -41,7 +42,7 @@ export const KEY_LEVELS_METHOD =
   "When open interest falls, every still-open level from that venue is scaled by the fraction of open interest that remains. " +
   "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 8% from the mark, are dropped. " +
   "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. " +
-  "The key level on each side is the strongest cluster within 3% of the mark that is at least half that side's peak, weighted toward the nearer cluster; otherwise it is the peak. Its price is the intensity-weighted average. " +
+  "The key level on each side is the strongest cluster within 6% of the mark that is at least half that side's peak, weighted toward the nearer cluster; otherwise it is the peak. Its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
   "Order walls: levels within ±10% of mark are summed in 0.1% bins, then the two largest bins on each side are kept per venue and market. " +
   "Max pain: dollar intrinsic value, open interest times |settlement − strike|, summed across Deribit and OKX (Bybit and Binance when their public books answer) on the nearest expiry before 08:00 UTC.";
@@ -230,7 +231,7 @@ function rankClusters(levels: readonly Level[], side: "long" | "short", mark: nu
 
 /**
  * Headline cluster for one side. Chart bins stay on the intensity ranking.
- * Inside the band, score is intensity times the fraction of the band still left,
+ * The band is 6% of the mark. Inside it, score is intensity times the fraction of the band still left,
  * so a slightly smaller nearer cluster beats a larger one at the edge.
  * A bin below half the side's peak never displaces that peak.
  */

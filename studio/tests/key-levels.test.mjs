@@ -72,8 +72,8 @@ test("opened notional is the OI increase capped by traded volume, so churn does 
   assert.equal(openedNotional(-5, 10), 0);
 });
 
-test("the key level is the strong cluster inside 3% of the mark, weighted toward the nearer one", () => {
-  assert.equal(KEY_LEVEL_PROXIMITY, 0.03);
+test("the key level is the strong cluster inside 6% of the mark, weighted toward the nearer one", () => {
+  assert.equal(KEY_LEVEL_PROXIMITY, 0.06);
   assert.equal(KEY_LEVEL_PROXIMITY_FLOOR, 0.5);
   const cluster = (price, intensityUsd) => ({ side: "short", price, intensityUsd, lo: price - 0.2, hi: price + 0.2 });
   const rows = [
@@ -83,9 +83,9 @@ test("the key level is the strong cluster inside 3% of the mark, weighted toward
     cluster(101, 5),
   ];
   assert.equal(pickKeyLevel(rows, "short", 100).price, 101.2);
-  assert.equal(pickKeyLevel(rows, "short", 100, { distanceWeight: false }).price, 102.5);
+  assert.equal(pickKeyLevel(rows, "short", 100, { distanceWeight: false }).price, 106);
+  assert.equal(pickKeyLevel(rows, "short", 100, { band: 0.03, distanceWeight: false }).price, 102.5);
   assert.equal(pickKeyLevel([rows[0], rows[3]], "short", 100).price, 106);
-  assert.equal(pickKeyLevel(rows, "short", 100, { band: 0.08, distanceWeight: false }).price, 106);
   assert.equal(pickKeyLevel(rows, "long", 100), null);
   assert.equal(pickKeyLevel([], "short", 100), null);
 });
@@ -816,6 +816,34 @@ test("the 13:16 public fixture reproduces the stored clusters and the cohort tri
   assert.ok(Math.abs(laterScore.legacy.globalLong.price - 43462) < 2);
   assert.ok(Math.abs(laterScore.legacy.long.price - 46143.3) < 1);
   assert.ok(Math.abs(laterScore.legacy.long.priceGap) < Math.abs(laterScore.legacy.globalLong.priceGap));
+  const third = rows.find((row) => row.symbol === "BTCUSDT" && row.time === "2026-12-07T14:10:00Z");
+  assert.equal(third.cgShort, 47121.2);
+  const thirdSnap = fixture.get("2026-12-07T14:10:00Z|BTCUSDT");
+  const thirdScore = scoreSnapshot({
+    mark: thirdSnap.mark,
+    asOf: Date.parse(thirdSnap.time),
+    series: thirdSnap.series,
+    cgShort: third.cgShort,
+    cgShortUsd: third.cgShortUsd,
+    cgLong: third.cgLong,
+    cgLongUsd: third.cgLongUsd,
+  });
+  assert.ok(Math.abs(thirdScore.legacy.globalShort.price - 48817.4) < 1);
+  assert.ok(Math.abs(thirdScore.legacy.short.price - thirdScore.legacy.globalShort.price) < 1);
+  assert.ok(Math.abs(thirdScore.legacy.long.price - 46143.3) < 1);
+  const penguRow = rows.find((row) => row.symbol === "PENGUUSDT" && row.time === "2026-12-07T14:10:00Z");
+  const penguSnap = fixture.get("2026-12-07T14:10:00Z|PENGUUSDT");
+  const penguScore = scoreSnapshot({
+    mark: penguSnap.mark,
+    asOf: Date.parse(penguSnap.time),
+    series: penguSnap.series,
+    cgShort: penguRow.cgShort,
+    cgShortUsd: penguRow.cgShortUsd,
+    cgLong: penguRow.cgLong,
+    cgLongUsd: penguRow.cgLongUsd,
+  });
+  assert.ok(Math.abs(penguScore.legacy.short.priceGap) < Math.abs(penguScore.legacy.globalShort.priceGap));
+  assert.ok(Math.abs(penguScore.legacy.long.priceGap) < Math.abs(penguScore.legacy.globalLong.priceGap));
 });
 
 test("symbols other than BTC, ETH, and SOL do not call kraken, gate, or bybit books", async () => {
