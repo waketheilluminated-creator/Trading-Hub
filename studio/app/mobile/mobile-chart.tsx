@@ -17,6 +17,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { fitChartView } from "@/lib/chart-fit.ts";
+import { attachPriceAxisGestures } from "@/lib/price-axis-gesture.ts";
 import { KEY_LEVELS_POLL_MS, parseKeyLevelsSnapshot, type KeyLevelsSnapshot } from "@/lib/key-levels.ts";
 import { candleThemeOptions, chartPalette, chartThemeOptions } from "@/lib/chart-theme.ts";
 import { LIQ_HEATMAP_POLL_MS, loadLiqHeatmapBands, requestLiqRefresh, type LiqBand, type LiqZone } from "@/lib/liq-heatmap.ts";
@@ -827,6 +828,7 @@ export function MobileChart() {
         setSelectedId(placed.drawings[placed.drawings.length - 1]?.id ?? null);
       }
     };
+    const detachPriceAxis = attachPriceAxisGestures(host, chart);
     chart.subscribeClick(onClick);
     chart.subscribeCrosshairMove((param) => {
       const pending = draftRef.current;
@@ -876,6 +878,7 @@ export function MobileChart() {
     };
     const unsubscribe = subscribeTheme(applyThemeToChart);
     return () => {
+      detachPriceAxis();
       unsubscribe();
       host.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointermove", onPointerMove);
