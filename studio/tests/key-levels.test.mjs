@@ -10,9 +10,11 @@ import {
   KEY_LEVEL_WALL_BUCKET_PCT,
   KEY_LEVEL_WALLS_PER_SIDE,
   KEY_LEVEL_WINDOW_MS,
+  LIQ_DISPLAY_LEVEL_CAP,
   buildKeyLevelLadder,
   computeLiquidationClusters,
   maxPainFromLots,
+  selectDisplayedLiqLevels,
   nearestExpiryMaxPain,
   openedNotional,
   parseKeyLevelsSymbol,
@@ -121,6 +123,75 @@ test("a price path that already traded through a liquidation removes that level"
   });
   assert.equal(clusters.long, null);
   assert.ok(Math.abs(clusters.short.price - shortLiqPrice(100, 25)) < 1e-6);
+});
+
+test("the chart keeps every surviving liquidation bin, not only the three largest", () => {
+  const clusters = computeLiquidationClusters({
+    mark: 100,
+    asOf: AS_OF,
+    series: [[
+      bar(5, { oiUsd: 1000, close: 100 }),
+      bar(4, { quoteVol: 1000, oiUsd: 2000, close: 100, low: 100, high: 100 }),
+      bar(3, { quoteVol: 1000, oiUsd: 3000, close: 103, low: 100, high: 103 }),
+      bar(1, { quoteVol: 0, oiUsd: 3000, close: 100, low: 100, high: 100 }),
+    ]],
+  });
+  assert.ok(clusters.longTop.length >= 4, `expected every surviving bin, got ${clusters.longTop.length}`);
+  assert.ok(clusters.longTop.some((row) => Math.abs(row.price - longLiqPrice(103, 10)) < 0.2));
+  assert.equal(clusters.long?.price, clusters.longTop[0].price);
+  assert.ok(clusters.longTop[0].intensityUsd >= clusters.longTop.at(-1).intensityUsd);
+});
+
+test("displayed liquidation levels share one cap, one distance, and one dedupe", () => {
+  assert.equal(LIQ_DISPLAY_LEVEL_CAP, 60);
+  const mark = 100;
+  const near = (side, price, intensityUsd) => ({ side, price, intensityUsd, lo: price - 0.1, hi: price + 0.1 });
+  const filtered = selectDisplayedLiqLevels([
+    near("long", 96, 5),
+    near("long", 96.1, 9),
+    near("long", 105, 50),
+    near("short", 95, 50),
+    near("long", 90, 0),
+    near("short", 104, 4),
+  ], mark);
+  assert.deepEqual(filtered.map((row) => [row.side, row.price, row.intensityUsd]), [
+    ["long", 96.1, 9],
+    ["short", 104, 4],
+  ]);
+  const packed = [];
+  for (let i = 1; i <= 40; i += 1) {
+    packed.push(near("long", mark * (1 - 0.0025 * i), 1 + i));
+    packed.push(near("short", mark * (1 + 0.0025 * i), 1 + i));
+  }
+  const selected = selectDisplayedLiqLevels(packed, mark);
+  assert.equal(selected.length, LIQ_DISPLAY_LEVEL_CAP);
+  const farthest = mark * (1 - 0.0025 * 32);
+  assert.equal(selected.some((row) => Math.abs(row.price - farthest) < 0.01), false);
+  assert.ok(selected.some((row) => Math.abs(row.price - mark * 0.9975) < 0.01));
+  assert.equal(selectDisplayedLiqLevels(packed, 0).length, 0);
+});
+
+test("the studio ladder lists every displayed liquidation bin", () => {
+  const rows = buildKeyLevelLadder({
+    markPrice: 100,
+    clusters: {
+      short: { side: "short", price: 104, intensityUsd: 50, lo: 103.5, hi: 104.5 },
+      long: { side: "long", price: 96, intensityUsd: 40, lo: 95.5, hi: 96.5 },
+      shortTop: [
+        { side: "short", price: 104, intensityUsd: 50, lo: 103.5, hi: 104.5 },
+        { side: "short", price: 106, intensityUsd: 5, lo: 105.5, hi: 106.5 },
+      ],
+      longTop: [
+        { side: "long", price: 96, intensityUsd: 40, lo: 95.5, hi: 96.5 },
+        { side: "long", price: 94, intensityUsd: 8, lo: 93.5, hi: 94.5 },
+      ],
+    },
+    maxPain: null,
+    walls: [],
+  });
+  assert.deepEqual(rows.map((row) => row.price), [106, 104, 100, 96, 94]);
+  assert.equal(rows.filter((row) => row.kind === "level" && row.icon === "liq-long").length, 2);
+  assert.equal(rows.filter((row) => row.kind === "level" && row.icon === "liq-short").length, 2);
 });
 
 test("empty or non-positive marks produce no clusters", () => {
@@ -421,7 +492,7 @@ test("ETH keeps max pain and SOL skips Deribit without dropping clusters or wall
   const sol = await loadKeyLevels("SOLUSDT", { fetchImpl, now: () => AS_OF, cache: new Map() });
   assert.ok(eth?.clusters.long && eth.clusters.long.price < eth.markPrice);
   assert.ok(eth?.clusters.short && eth.clusters.short.price > eth.markPrice);
-  assert.ok(eth.clusters.longTop.length >= 1 && eth.clusters.longTop.length <= 3);
+  assert.ok(eth.clusters.longTop.length >= 1 && eth.clusters.longTop.length <= LIQ_DISPLAY_LEVEL_CAP);
   assert.equal(eth.maxPain?.currency, "ETH");
   assert.equal(eth.maxPain?.expiry, "2026-12-07");
   assert.ok(eth.walls.some((wall) => wall.venue === "binance" && wall.market === "futures"));

@@ -1,6 +1,7 @@
 // Key levels (own model). Liquidation intensity is an estimate of positions opened
 // over 24h, not an exchange-reported liquidation amount. H2 heatmap zones are a
 // separate output and are not produced here.
+import { sameLiqLevel } from "./mobile/liq-cluster-alerts.ts";
 import { computeMaxPain, isOptionsCurrency, parseDeribitInstrument, type OptionsCurrency } from "./options-oi.ts";
 
 export const KEY_LEVEL_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -11,6 +12,16 @@ export const KEY_LEVEL_WALL_BAND = 0.1;
 /** Sum resting size across ticks this close before ranking a wall. */
 export const KEY_LEVEL_WALL_BUCKET_PCT = 0.1;
 export const KEY_LEVEL_WALLS_PER_SIDE = 2;
+/**
+ * Chart lines, the studio ladder, and break-log snapshots share this cap.
+ * 0.5% bins inside ±8% are at most 32 levels. 60 bounds the payload if the bin
+ * width changes. When the cap binds, levels farthest from the mark are dropped.
+ * A level is displayed only when its intensity is positive, it is on the correct
+ * side of the mark, and it is within KEY_LEVEL_MAX_DISTANCE (8%).
+ */
+export const LIQ_DISPLAY_LEVEL_CAP = 60;
+/** Hostile or oversized key-levels arrays are cut here, then the display selector caps them at 60. */
+export const LIQ_DISPLAY_PARSE_CAP = 200;
 export const KEY_LEVEL_MAINT_MARGIN = 0.005;
 export const KEY_LEVEL_LEVERAGE_TIERS: readonly { lev: number; weight: number }[] = [
   { lev: 10, weight: 0.3 },
@@ -28,7 +39,7 @@ export const KEY_LEVELS_METHOD =
   "Liquidation clusters: for each hour in the last 24h, opened notional is the open-interest increase capped by that hour's quote volume. Volume with no OI increase is churn and adds nothing. " +
   "That notional is split 50/50 long/short across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
   "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 8% from the mark, are dropped. " +
-  "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. The cluster is the strongest bin on each side; its price is the intensity-weighted average. " +
+  "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. Every remaining bin is shown, up to 60 levels, keeping those closest to the mark when the cap binds. Prices within 0.2% on the same side collapse to the stronger bin. The headline cluster on each side is the strongest bin; its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
   "Order walls: levels within ±10% of mark are summed in 0.1% bins, then the two largest bins on each side are kept per venue and market. " +
   "Max pain: dollar intrinsic value, open interest times |settlement − strike|, summed across Deribit and OKX (Bybit and Binance when their public books answer) on the nearest expiry before 08:00 UTC.";
@@ -170,7 +181,39 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
   return levels;
 }
 
-function rankClusters(levels: readonly Level[], side: "long" | "short", mark: number, limit = 3): LiqCluster[] {
+/**
+ * Levels the studio ladder and the mobile key-level lines draw.
+ * The break log snapshots this same set so a swept bin cannot be missing from the log
+ * while it is still on the chart.
+ */
+export function selectDisplayedLiqLevels<T extends { side: "long" | "short"; price: number; intensityUsd: number }>(
+  levels: readonly T[],
+  mark: number,
+): T[] {
+  if (!(mark > 0) || !Number.isFinite(mark)) return [];
+  const kept: T[] = [];
+  for (const level of levels) {
+    if (level.side !== "long" && level.side !== "short") continue;
+    if (!(level.price > 0) || !Number.isFinite(level.price) || !(level.intensityUsd > 0) || !Number.isFinite(level.intensityUsd)) continue;
+    if (level.side === "long" && !(level.price < mark)) continue;
+    if (level.side === "short" && !(level.price > mark)) continue;
+    if (Math.abs(level.price - mark) / mark > KEY_LEVEL_MAX_DISTANCE) continue;
+    const match = kept.findIndex((item) => item.side === level.side && sameLiqLevel(item.price, level.price));
+    if (match < 0) {
+      kept.push(level);
+      continue;
+    }
+    if (level.intensityUsd > kept[match].intensityUsd) kept[match] = level;
+  }
+  if (kept.length > LIQ_DISPLAY_LEVEL_CAP) {
+    kept.sort((a, b) => Math.abs(a.price - mark) - Math.abs(b.price - mark) || b.intensityUsd - a.intensityUsd);
+    kept.length = LIQ_DISPLAY_LEVEL_CAP;
+  }
+  kept.sort((a, b) => (b.intensityUsd - a.intensityUsd) || (Math.abs(a.price - mark) - Math.abs(b.price - mark)));
+  return kept;
+}
+
+function rankClusters(levels: readonly Level[], side: "long" | "short", mark: number): LiqCluster[] {
   const step = (mark * KEY_LEVEL_BIN_PCT) / 100;
   if (!(step > 0)) return [];
   const bins = new Map<number, { usd: number; mass: number }>();
@@ -188,7 +231,7 @@ function rankClusters(levels: readonly Level[], side: "long" | "short", mark: nu
     ranked.push({ side, price: bin.mass / bin.usd, intensityUsd: bin.usd, lo: idx * step, hi: (idx + 1) * step });
   }
   ranked.sort((a, b) => (b.intensityUsd - a.intensityUsd) || (Math.abs(a.price - mark) - Math.abs(b.price - mark)));
-  return ranked.slice(0, limit);
+  return ranked;
 }
 
 const EMPTY_CLUSTERS = { long: null, short: null, longTop: [] as LiqCluster[], shortTop: [] as LiqCluster[] };
@@ -203,8 +246,12 @@ export function computeLiquidationClusters(input: {
   const windowMs = input.windowMs ?? KEY_LEVEL_WINDOW_MS;
   const levels: Level[] = [];
   for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs));
-  const longTop = rankClusters(levels, "long", input.mark);
-  const shortTop = rankClusters(levels, "short", input.mark);
+  const selected = selectDisplayedLiqLevels(
+    [...rankClusters(levels, "long", input.mark), ...rankClusters(levels, "short", input.mark)],
+    input.mark,
+  );
+  const longTop = selected.filter((row) => row.side === "long");
+  const shortTop = selected.filter((row) => row.side === "short");
   return { long: longTop[0] ?? null, short: shortTop[0] ?? null, longTop, shortTop };
 }
 
@@ -428,27 +475,34 @@ function formatOi(value: number): string {
 
 export function buildKeyLevelLadder(input: {
   markPrice: number;
-  clusters: { long: LiqCluster | null; short: LiqCluster | null };
+  clusters: {
+    long: LiqCluster | null;
+    short: LiqCluster | null;
+    longTop?: readonly LiqCluster[];
+    shortTop?: readonly LiqCluster[];
+  };
   maxPain: MaxPainLevel | null;
   walls: readonly OrderWallLevel[];
 }): KeyLevelLadderRow[] {
   const levels: KeyLevelLadderRow[] = [];
-  if (input.clusters.short && input.clusters.short.price > 0) {
+  const liq: LiqCluster[] = [];
+  const pushLiq = (cluster: LiqCluster | null | undefined) => {
+    if (!cluster || !(cluster.price > 0) || !(cluster.intensityUsd > 0)) return;
+    const match = liq.find((item) => item.side === cluster.side && item.price === cluster.price);
+    if (!match) liq.push({ ...cluster });
+    else if (cluster.intensityUsd > match.intensityUsd) match.intensityUsd = cluster.intensityUsd;
+  };
+  pushLiq(input.clusters.short);
+  pushLiq(input.clusters.long);
+  for (const cluster of input.clusters.shortTop ?? []) pushLiq(cluster);
+  for (const cluster of input.clusters.longTop ?? []) pushLiq(cluster);
+  for (const cluster of liq) {
     levels.push({
       kind: "level",
-      price: input.clusters.short.price,
-      icon: "liq-short",
-      label: "Short liq",
-      sizeText: formatKeyLevelUsd(input.clusters.short.intensityUsd),
-    });
-  }
-  if (input.clusters.long && input.clusters.long.price > 0) {
-    levels.push({
-      kind: "level",
-      price: input.clusters.long.price,
-      icon: "liq-long",
-      label: "Long liq",
-      sizeText: formatKeyLevelUsd(input.clusters.long.intensityUsd),
+      price: cluster.price,
+      icon: cluster.side === "short" ? "liq-short" : "liq-long",
+      label: cluster.side === "short" ? "Short liq" : "Long liq",
+      sizeText: formatKeyLevelUsd(cluster.intensityUsd),
     });
   }
   if (input.maxPain && input.maxPain.price > 0) {
@@ -543,8 +597,16 @@ export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null
   const short = parseCluster((clusters as { short?: unknown }).short, "short");
   if ((clusters as { long?: unknown }).long != null && !long) return null;
   if ((clusters as { short?: unknown }).short != null && !short) return null;
-  const longTop = parseClusterList((clusters as { longTop?: unknown }).longTop, "long", long);
-  const shortTop = parseClusterList((clusters as { shortTop?: unknown }).shortTop, "short", short);
+  const parsedLong = parseClusterList((clusters as { longTop?: unknown }).longTop, "long", long);
+  const parsedShort = parseClusterList((clusters as { shortTop?: unknown }).shortTop, "short", short);
+  const selected = selectDisplayedLiqLevels([
+    ...(long ? [long] : []),
+    ...(short ? [short] : []),
+    ...parsedLong,
+    ...parsedShort,
+  ], markPrice);
+  const longTop = selected.filter((row) => row.side === "long");
+  const shortTop = selected.filter((row) => row.side === "short");
   const maxPain = parseMaxPain(row.maxPain);
   if (row.maxPain != null && !maxPain) return null;
   if (!Array.isArray(row.walls) || !Array.isArray(row.venuesFailed)) return null;
@@ -557,13 +619,22 @@ export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null
   for (const name of row.venuesFailed.slice(0, 16)) {
     if (typeof name === "string" && /^[a-z0-9-]{1,32}$/.test(name) && !venuesFailed.includes(name)) venuesFailed.push(name);
   }
-  return { symbol, markPrice, asOf: row.asOf, clusters: { long, short, longTop, shortTop }, maxPain, walls, venuesFailed, method: row.method };
+  return {
+    symbol,
+    markPrice,
+    asOf: row.asOf,
+    clusters: { long: longTop[0] ?? null, short: shortTop[0] ?? null, longTop, shortTop },
+    maxPain,
+    walls,
+    venuesFailed,
+    method: row.method,
+  };
 }
 
 function parseClusterList(value: unknown, side: "long" | "short", fallback: LiqCluster | null): LiqCluster[] {
   if (!Array.isArray(value)) return fallback ? [fallback] : [];
   const out: LiqCluster[] = [];
-  for (const item of value.slice(0, 3)) {
+  for (const item of value.slice(0, LIQ_DISPLAY_PARSE_CAP)) {
     const row = parseCluster(item, side);
     if (row) out.push(row);
   }
