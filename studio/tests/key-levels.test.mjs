@@ -12,8 +12,11 @@ import {
   KEY_LEVEL_WALLS_PER_SIDE,
   KEY_LEVEL_WINDOW_MS,
   buildKeyLevelLadder,
+  KEY_LEVEL_PROXIMITY,
+  KEY_LEVEL_PROXIMITY_FLOOR,
   computeLiquidationClusters,
   longShareOfBar,
+  pickKeyLevel,
   maxPainFromLots,
   nearestExpiryMaxPain,
   openedNotional,
@@ -69,6 +72,24 @@ test("opened notional is the OI increase capped by traded volume, so churn does 
   assert.equal(openedNotional(-5, 10), 0);
 });
 
+test("the key level is the strong cluster inside 3% of the mark, weighted toward the nearer one", () => {
+  assert.equal(KEY_LEVEL_PROXIMITY, 0.03);
+  assert.equal(KEY_LEVEL_PROXIMITY_FLOOR, 0.5);
+  const cluster = (price, intensityUsd) => ({ side: "short", price, intensityUsd, lo: price - 0.2, hi: price + 0.2 });
+  const rows = [
+    cluster(106, 100),
+    cluster(102.5, 70),
+    cluster(101.2, 60),
+    cluster(101, 5),
+  ];
+  assert.equal(pickKeyLevel(rows, "short", 100).price, 101.2);
+  assert.equal(pickKeyLevel(rows, "short", 100, { distanceWeight: false }).price, 102.5);
+  assert.equal(pickKeyLevel([rows[0], rows[3]], "short", 100).price, 106);
+  assert.equal(pickKeyLevel(rows, "short", 100, { band: 0.08, distanceWeight: false }).price, 106);
+  assert.equal(pickKeyLevel(rows, "long", 100), null);
+  assert.equal(pickKeyLevel([], "short", 100), null);
+});
+
 test("taker-buy share splits an OI increase and is clamped to 20-80 percent", () => {
   assert.equal(longShareOfBar({ quoteVol: 1000 }), 0.5);
   assert.equal(longShareOfBar({ quoteVol: 1000, takerBuyRatio: null }), 0.5);
@@ -86,8 +107,10 @@ test("taker-buy share splits an OI increase and is clamped to 20-80 percent", ()
       bar(1, { quoteVol: 0, oiUsd: 2000, close: 100, low: 99, high: 101 }),
     ]],
   });
-  assert.ok(Math.abs(clusters.long.intensityUsd - opened * 0.8 * 0.3) < 1e-9);
-  assert.ok(Math.abs(clusters.short.intensityUsd - opened * 0.2 * 0.3) < 1e-9);
+  assert.ok(Math.abs(clusters.longTop[0].intensityUsd - opened * 0.8 * 0.3) < 1e-9);
+  assert.ok(Math.abs(clusters.shortTop[0].intensityUsd - opened * 0.2 * 0.3) < 1e-9);
+  assert.ok(Math.abs(clusters.long.intensityUsd - opened * 0.8 * 0.25) < 1e-9);
+  assert.ok(Math.abs(clusters.short.intensityUsd - opened * 0.2 * 0.25) < 1e-9);
 });
 
 test("an open-interest decrease scales that venue's open levels by the fraction that remains", () => {
@@ -102,8 +125,9 @@ test("an open-interest decrease scales that venue's open levels by the fraction 
       bar(1, { quoteVol: 0, oiUsd: 2000, close: 100, low: 99, high: 101 }),
     ]],
   });
-  assert.ok(Math.abs(clusters.long.intensityUsd - opened * 0.5 * 0.3 * (2000 / 3000)) < 1e-9);
-  assert.ok(Math.abs(clusters.short.intensityUsd - opened * 0.5 * 0.3 * (2000 / 3000)) < 1e-9);
+  assert.ok(Math.abs(clusters.longTop[0].intensityUsd - opened * 0.5 * 0.3 * (2000 / 3000)) < 1e-9);
+  assert.ok(Math.abs(clusters.shortTop[0].intensityUsd - opened * 0.5 * 0.3 * (2000 / 3000)) < 1e-9);
+  assert.ok(Math.abs(clusters.long.intensityUsd - opened * 0.5 * 0.25 * (2000 / 3000)) < 1e-9);
   const otherVenue = computeLiquidationClusters({
     mark: 100,
     asOf: AS_OF,
@@ -121,7 +145,7 @@ test("an open-interest decrease scales that venue's open levels by the fraction 
       ],
     ],
   });
-  assert.ok(Math.abs(otherVenue.long.intensityUsd - (1000 * 0.5 * 0.3 + 1000 * 0.5 * 0.3 * (3000 / 6000))) < 1e-9);
+  assert.ok(Math.abs(otherVenue.longTop[0].intensityUsd - (1000 * 0.5 * 0.3 + 1000 * 0.5 * 0.3 * (3000 / 6000))) < 1e-9);
 });
 
 test("the legacy model stays 50/50 and does not scale levels down when open interest falls", () => {
@@ -132,8 +156,9 @@ test("the legacy model stays 50/50 and does not scale levels down when open inte
     bar(1, { quoteVol: 0, oiUsd: 1000, close: 100, low: 99, high: 101 }),
   ]];
   const legacy = computeLiquidationClusters({ mark: 100, asOf: AS_OF, series, model: "legacy" });
-  assert.equal(legacy.long.intensityUsd, 1000 * 0.5 * 0.3);
-  assert.equal(legacy.short.intensityUsd, 1000 * 0.5 * 0.3);
+  assert.equal(legacy.longTop[0].intensityUsd, 1000 * 0.5 * 0.3);
+  assert.equal(legacy.shortTop[0].intensityUsd, 1000 * 0.5 * 0.3);
+  assert.equal(legacy.long.intensityUsd, 1000 * 0.5 * 0.25);
 });
 
 test("Binance klines and OKX taker volume become a buy ratio on the bar", () => {
@@ -171,13 +196,17 @@ test("24h clusters use 0.5% bins, the H2 leverage mix, and ignore bars outside t
   assert.ok(clusters.short);
   assert.ok(clusters.long.price < 100);
   assert.ok(clusters.short.price > 100);
-  assert.equal(clusters.long.intensityUsd, tierUsd(0.3));
-  assert.equal(clusters.short.intensityUsd, tierUsd(0.3));
-  assert.ok(Math.abs(clusters.long.price - longLiqPrice(entry, 25)) < 1e-6);
-  assert.ok(Math.abs(clusters.short.price - shortLiqPrice(entry, 25)) < 1e-6);
+  assert.equal(clusters.longTop[0].intensityUsd, tierUsd(0.3));
+  assert.equal(clusters.shortTop[0].intensityUsd, tierUsd(0.3));
+  assert.equal(clusters.long.intensityUsd, tierUsd(0.25));
+  assert.equal(clusters.short.intensityUsd, tierUsd(0.25));
+  assert.ok(Math.abs(clusters.longTop[0].price - longLiqPrice(entry, 25)) < 1e-6);
+  assert.ok(Math.abs(clusters.shortTop[0].price - shortLiqPrice(entry, 25)) < 1e-6);
+  assert.ok(Math.abs(clusters.long.price - longLiqPrice(entry, 50)) < 1e-6);
+  assert.ok(Math.abs(clusters.short.price - shortLiqPrice(entry, 50)) < 1e-6);
   assert.equal(clusters.shortTop.length, 2);
   assert.equal(clusters.longTop.length, 2);
-  assert.equal(clusters.shortTop[0].price, clusters.short.price);
+  assert.notEqual(clusters.shortTop[0].price, clusters.short.price);
   assert.ok(clusters.shortTop[0].intensityUsd >= clusters.shortTop[1].intensityUsd);
   assert.ok(Math.abs(clusters.shortTop[1].price - shortLiqPrice(entry, 50)) < 1e-6);
   assert.ok(Math.abs((clusters.long.price - 100) / 100) <= KEY_LEVEL_MAX_DISTANCE);
@@ -191,7 +220,8 @@ test("24h clusters use 0.5% bins, the H2 leverage mix, and ignore bars outside t
       [bar(3, { oiUsd: 1000 }), bar(2, { quoteVol: 1000, oiUsd: 2000, close: 100, low: 99, high: 101 })],
     ],
   });
-  assert.equal(doubled.long.intensityUsd, tierUsd(0.3) * 2);
+  assert.equal(doubled.longTop[0].intensityUsd, tierUsd(0.3) * 2);
+  assert.equal(doubled.long.intensityUsd, tierUsd(0.25) * 2);
 });
 
 test("a price path that already traded through a liquidation removes that level", () => {
@@ -205,7 +235,8 @@ test("a price path that already traded through a liquidation removes that level"
     ]],
   });
   assert.equal(clusters.long, null);
-  assert.ok(Math.abs(clusters.short.price - shortLiqPrice(100, 25)) < 1e-6);
+  assert.ok(Math.abs(clusters.shortTop[0].price - shortLiqPrice(100, 25)) < 1e-6);
+  assert.ok(Math.abs(clusters.short.price - shortLiqPrice(100, 50)) < 1e-6);
 });
 
 test("empty or non-positive marks produce no clusters", () => {
@@ -768,6 +799,23 @@ test("the 13:16 public fixture reproduces the stored clusters and the cohort tri
   assert.ok(Math.abs(antScore.legacy.long.price - 115.21) < 0.05);
   assert.ok(antScore.cohort.short.sizeRatio < antScore.legacy.short.sizeRatio);
   assert.equal(fixture.get("2026-12-07T11:00:00Z|BTCUSDT").symbol, "BTCUSDT");
+  const later = rows.find((row) => row.symbol === "BTCUSDT" && row.time === "2026-12-07T13:40:00Z");
+  assert.equal(later.cgLong, 46053.5);
+  const laterSnap = fixture.get("2026-12-07T13:40:00Z|BTCUSDT");
+  const laterScore = scoreSnapshot({
+    mark: laterSnap.mark,
+    asOf: Date.parse(laterSnap.time),
+    series: laterSnap.series,
+    cgShort: later.cgShort,
+    cgShortUsd: later.cgShortUsd,
+    cgLong: later.cgLong,
+    cgLongUsd: later.cgLongUsd,
+  });
+  assert.ok(Math.abs(laterScore.legacy.globalShort.price - 48810.7) < 1);
+  assert.ok(Math.abs(laterScore.legacy.short.price - laterScore.legacy.globalShort.price) < 1);
+  assert.ok(Math.abs(laterScore.legacy.globalLong.price - 43462) < 2);
+  assert.ok(Math.abs(laterScore.legacy.long.price - 46143.3) < 1);
+  assert.ok(Math.abs(laterScore.legacy.long.priceGap) < Math.abs(laterScore.legacy.globalLong.priceGap));
 });
 
 test("symbols other than BTC, ETH, and SOL do not call kraken, gate, or bybit books", async () => {

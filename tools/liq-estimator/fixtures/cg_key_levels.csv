@@ -1,4 +1,4 @@
-# Hand-read reference only. The app never loads this file. Add later rows; leave a side blank when the list had none.
+# Hand-read reference only. The app never loads this file. Add later rows; leave a side blank when the list had none. The 13:40 row is our snapshot time; CoinGlass was read at 13:43.
 time,symbol,cg_short,cg_short_usd,cg_long,cg_long_usd
 2026-12-07T11:00:00Z,BTCUSDT,,,,
 2026-12-07T11:00:00Z,PENGUUSDT,,,,
@@ -12,3 +12,6 @@ time,symbol,cg_short,cg_short_usd,cg_long,cg_long_usd
 2026-12-07T13:16:00Z,BTCUSDT,47477.2,33300000,,
 2026-12-07T13:16:00Z,PENGUUSDT,0.003630,46100,0.003378,35300
 2026-12-07T13:16:00Z,ANTUSDT,131.03,532000,116.64,579000
+2026-12-07T13:40:00Z,BTCUSDT,47477.2,37100000,46053.5,33900000
+2026-12-07T13:40:00Z,PENGUUSDT,0.003631,47000,0.003400,34100
+2026-12-07T13:40:00Z,ANTUSDT,128.92,512000,116.58,545000

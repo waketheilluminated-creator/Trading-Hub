@@ -7,6 +7,13 @@ export const KEY_LEVEL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const KEY_LEVEL_BIN_PCT = 0.5;
 /** 24h key-level map. The 10x wing is about 9.5% from entry, outside this window. */
 export const KEY_LEVEL_MAX_DISTANCE = 0.08;
+/**
+ * CoinGlass heatmap key levels default to ±3% of price.
+ * A bin inside that band replaces the side's peak only when it is at least half
+ * the peak, so a thin nearby bin cannot become the marker.
+ */
+export const KEY_LEVEL_PROXIMITY = 0.03;
+export const KEY_LEVEL_PROXIMITY_FLOOR = 0.5;
 export const KEY_LEVEL_WALL_BAND = 0.1;
 /** Sum resting size across ticks this close before ranking a wall. */
 export const KEY_LEVEL_WALL_BUCKET_PCT = 0.1;
@@ -33,7 +40,8 @@ export const KEY_LEVELS_METHOD =
   "It is spread across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
   "When open interest falls, every still-open level from that venue is scaled by the fraction of open interest that remains. " +
   "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 8% from the mark, are dropped. " +
-  "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. The cluster is the strongest bin on each side; its price is the intensity-weighted average. " +
+  "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. " +
+  "The key level on each side is the strongest cluster within 3% of the mark that is at least half that side's peak, weighted toward the nearer cluster; otherwise it is the peak. Its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
   "Order walls: levels within ±10% of mark are summed in 0.1% bins, then the two largest bins on each side are kept per venue and market. " +
   "Max pain: dollar intrinsic value, open interest times |settlement − strike|, summed across Deribit and OKX (Bybit and Binance when their public books answer) on the nearest expiry before 08:00 UTC.";
@@ -199,7 +207,7 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
   return levels;
 }
 
-function rankClusters(levels: readonly Level[], side: "long" | "short", mark: number, limit = 3): LiqCluster[] {
+function rankClusters(levels: readonly Level[], side: "long" | "short", mark: number, limit: number | null = 3): LiqCluster[] {
   const step = (mark * KEY_LEVEL_BIN_PCT) / 100;
   if (!(step > 0)) return [];
   const bins = new Map<number, { usd: number; mass: number }>();
@@ -217,7 +225,40 @@ function rankClusters(levels: readonly Level[], side: "long" | "short", mark: nu
     ranked.push({ side, price: bin.mass / bin.usd, intensityUsd: bin.usd, lo: idx * step, hi: (idx + 1) * step });
   }
   ranked.sort((a, b) => (b.intensityUsd - a.intensityUsd) || (Math.abs(a.price - mark) - Math.abs(b.price - mark)));
-  return ranked.slice(0, limit);
+  return limit == null ? ranked : ranked.slice(0, limit);
+}
+
+/**
+ * Headline cluster for one side. Chart bins stay on the intensity ranking.
+ * Inside the band, score is intensity times the fraction of the band still left,
+ * so a slightly smaller nearer cluster beats a larger one at the edge.
+ * A bin below half the side's peak never displaces that peak.
+ */
+export function pickKeyLevel(
+  clusters: readonly LiqCluster[],
+  side: "long" | "short",
+  mark: number,
+  options?: { band?: number; floor?: number; distanceWeight?: boolean },
+): LiqCluster | null {
+  if (!(mark > 0) || !Number.isFinite(mark)) return null;
+  const band = options?.band ?? KEY_LEVEL_PROXIMITY;
+  const floor = options?.floor ?? KEY_LEVEL_PROXIMITY_FLOOR;
+  const distanceWeight = options?.distanceWeight ?? true;
+  const same = clusters.filter((cluster) => cluster.side === side && cluster.intensityUsd > 0 && cluster.price > 0 && Number.isFinite(cluster.price));
+  if (!same.length || !(band > 0)) return null;
+  const peak = Math.max(...same.map((cluster) => cluster.intensityUsd));
+  const inside = same.filter((cluster) => Math.abs(cluster.price - mark) / mark <= band && cluster.intensityUsd >= floor * peak);
+  const pool = inside.length ? inside : [same.slice().sort((a, b) => b.intensityUsd - a.intensityUsd)[0]];
+  const score = (cluster: LiqCluster) => {
+    if (!distanceWeight || !inside.length) return cluster.intensityUsd;
+    const dist = Math.abs(cluster.price - mark) / mark;
+    return cluster.intensityUsd * Math.max(0, 1 - dist / band);
+  };
+  return pool.slice().sort((a, b) => {
+    const delta = score(b) - score(a);
+    if (Math.abs(delta) > peak * 1e-9) return delta;
+    return b.intensityUsd - a.intensityUsd || Math.abs(a.price - mark) - Math.abs(b.price - mark);
+  })[0] ?? null;
 }
 
 const EMPTY_CLUSTERS = { long: null, short: null, longTop: [] as LiqCluster[], shortTop: [] as LiqCluster[] };
@@ -235,9 +276,16 @@ export function computeLiquidationClusters(input: {
   const model = input.model ?? "cohort";
   const levels: Level[] = [];
   for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs, model));
-  const longTop = rankClusters(levels, "long", input.mark);
-  const shortTop = rankClusters(levels, "short", input.mark);
-  return { long: longTop[0] ?? null, short: shortTop[0] ?? null, longTop, shortTop };
+  const longAll = rankClusters(levels, "long", input.mark, null);
+  const shortAll = rankClusters(levels, "short", input.mark, null);
+  const longTop = longAll.slice(0, 3);
+  const shortTop = shortAll.slice(0, 3);
+  return {
+    long: pickKeyLevel(longAll, "long", input.mark),
+    short: pickKeyLevel(shortAll, "short", input.mark),
+    longTop,
+    shortTop,
+  };
 }
 
 export function wallLabel(venue: WallVenue, market: WallMarket): string {

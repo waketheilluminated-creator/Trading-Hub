@@ -71,6 +71,8 @@ export function scoreSnapshot(input) {
   const pack = (clusters) => ({
     short: sideReport(clusters.short, input.cgShort, input.cgShortUsd),
     long: sideReport(clusters.long, input.cgLong, input.cgLongUsd),
+    globalShort: sideReport(clusters.shortTop[0] ?? null, input.cgShort, input.cgShortUsd),
+    globalLong: sideReport(clusters.longTop[0] ?? null, input.cgLong, input.cgLongUsd),
   });
   return { legacy: pack(legacy), cohort: pack(cohort) };
 }
@@ -198,14 +200,16 @@ function fmtPx(value) {
 
 export function formatScore(row, scored) {
   const line = (side) => {
-    const legacy = scored.legacy[side];
+    const global = side === "short" ? scored.legacy.globalShort : scored.legacy.globalLong;
+    const key = scored.legacy[side];
     const cohort = scored.cohort[side];
     return [
       row.symbol,
       row.time.slice(11, 16),
       side,
-      `legacy ${fmtPx(legacy.price)} ${fmtGap(legacy.priceGap)} ${fmtX(legacy.sizeRatio)}`,
-      `cohort ${fmtPx(cohort.price)} ${fmtGap(cohort.priceGap)} ${fmtX(cohort.sizeRatio)}`,
+      `global ${fmtPx(global.price)} ${fmtGap(global.priceGap)} ${fmtX(global.sizeRatio)}`,
+      `key ${fmtPx(key.price)} ${fmtGap(key.priceGap)} ${fmtX(key.sizeRatio)}`,
+      `cohort-key ${fmtPx(cohort.price)} ${fmtGap(cohort.priceGap)} ${fmtX(cohort.sizeRatio)}`,
     ].join("  ");
   };
   return [line("short"), line("long")].join("\n");
