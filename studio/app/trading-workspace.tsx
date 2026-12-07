@@ -122,6 +122,7 @@ import { applyTheme, currentDocumentTheme, nextTheme, subscribeTheme, type Theme
 import { candleThemeOptions, chartPalette, chartThemeOptions } from "@/lib/chart-theme.ts";
 import { AiAnalystDrawer } from "@/components/ai-analyst-drawer";
 import { DrawingToolbar } from "@/components/drawing-toolbar";
+import { LiqBreaksPanel } from "@/components/liq-breaks-panel";
 import { OverlayToggles } from "@/components/overlay-toggles";
 import { KeyLevelsLadder } from "@/components/key-levels-ladder";
 import { KEY_LEVELS_POLL_MS, KEY_LEVELS_STORAGE_KEY, buildKeyLevelLadder, parseKeyLevelsSnapshot, type KeyLevelsSnapshot } from "@/lib/key-levels.ts";
@@ -1838,6 +1839,7 @@ export function TradingWorkspace() {
                 liqRefreshCooldownSec={liqCooldownSec}
                 onLiqRefresh={refreshLiqZones}
               />
+              <LiqBreaksPanel symbol={symbol} variant="studio" />
             </div>
             <div className="toolbar-cluster"><button className={`chart-replay-button${replay ? " active" : ""}`} data-replay={replay?.phase ?? "off"} aria-pressed={!!replay} aria-label="Bar replay" title={replay ? REPLAY_TOOLTIP_ON : REPLAY_TOOLTIP} onClick={() => setReplay(replay ? null : { phase: "pick", symbol })}><ReplayIcon /></button><button className="chart-alert-button" aria-label="Create alert (Alt+A)" title={replay ? "Alerts are disabled during replay" : "Create alert (Alt+A)"} disabled={!!replay} onClick={() => setShowAlertForm(true)}><span aria-hidden="true">◷</span> Alert</button><span className="toolbar-separator" /><select aria-label="Chart market venue" className="toolbar-venue-select" value={chartVenue} onChange={(event) => { const venue = event.target.value; if (!isMarketVenue(venue)) return; beginMarketLoad(); setChartVenue(venue); }}>{venueOptions()}</select><span className="toolbar-separator" /><span className={`live-dot ${marketStatus.phase === "error" ? "error" : connected ? "online" : marketStatus.phase === "polling" ? "polling" : ""}`} /><span className="live-copy">{marketStatus.phase === "error" ? "Market error" : marketStatus.phase === "live" ? `Live · ${venueLabel(activeVenue)}` : marketStatus.phase === "polling" ? `Polling · ${venueLabel(activeVenue)}` : "Connecting"}</span><span className="toolbar-separator" /><select aria-label="History bars" title="Bars of history to load" className="toolbar-venue-select toolbar-bars-select" value={barCount} onChange={(event) => writeBarCountPref(Number(event.target.value))}>{CHART_BAR_COUNT_OPTIONS.map((count) => <option key={count} value={count}>{count.toLocaleString("en-US")} bars</option>)}</select><button className="time-button" title="Fit all bars and auto-scale price" onClick={() => fitChartView(chartRef.current)}>Fit</button></div>
           </div>

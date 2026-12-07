@@ -105,6 +105,14 @@ body.side-panel-resizing .chart-canvas { pointer-events:none; }
 .chart-alert-button:hover { color:var(--ink); background:var(--panel-2); }
 .chart-stage { min-width:0; position:relative; min-height:0; background:#0b1017; }
 .chart-canvas { position:absolute; inset:0; z-index:1; cursor:inherit; }
+.liq-breaks-host { position:relative; display:inline-flex; }
+.liq-breaks { position:absolute; z-index:8; top:40px; left:0; width:280px; max-height:min(320px, 50vh); overflow:auto; border:1px solid #3c4b60; border-radius:6px; background:rgba(11,16,23,.96); color:#d5dce6; padding:6px 8px; }
+.liq-breaks header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.liq-breaks header strong, .liq-breaks label { font:11px var(--font-geist-sans); }
+.liq-breaks header button, .liq-breaks select { color:inherit; background:transparent; border:1px solid #3c4b60; border-radius:4px; }
+.liq-breaks ol { list-style:none; margin:6px 0 0; padding:0; }
+.liq-breaks li { display:grid; gap:2px; padding:4px 0; border-top:1px solid #2a3544; font:10px var(--font-geist-mono); }
+.liq-breaks-host.is-mobile .liq-breaks { position:fixed; left:8px; right:8px; bottom:72px; top:auto; width:auto; }
 .key-levels { position:absolute; z-index:5; left:12px; bottom:28px; width:220px; max-height:min(280px, 46%); overflow:auto; border:1px solid #3c4b60; border-radius:6px; background:rgba(11,16,23,.94); color:#d5dce6; pointer-events:auto; }
 .key-levels header { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 6px 2px; }
 .key-levels header strong { font:11px var(--font-geist-sans); }

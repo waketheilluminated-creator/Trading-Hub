@@ -36,3 +36,11 @@ test("overlay primitives do not contribute autoscale info (price range unchanged
 test("wall boxes are cleared when the walls toggle is off", () => {
   assert.match(src, /setWalls\(showLargeOrderSr \? displayedWalls : \[\], wallAnchorTime\)/);
 });
+
+test("the liquidation break list does not move or rescale the chart", () => {
+  const panel = readFileSync(new URL("../components/liq-breaks-panel.tsx", import.meta.url), "utf8");
+  assert.match(src, /<LiqBreaksPanel/);
+  assert.match(panel, /aria-label="Liquidation breaks"/);
+  assert.doesNotMatch(panel, /setVisibleLogicalRange|fitContent|autoScale|addSeries/);
+  assert.doesNotMatch(src.slice(src.indexOf("<LiqBreaksPanel"), src.indexOf("<LiqBreaksPanel") + 220), /setVisibleLogicalRange|fitContent|autoScale|addSeries/);
+});

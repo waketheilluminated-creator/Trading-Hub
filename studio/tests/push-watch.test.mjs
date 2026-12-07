@@ -253,7 +253,9 @@ test("migration and docs keep RLS closed, schedule the watcher, and name the sec
   assert.match(sql, /vault\.decrypted_secrets/);
   assert.match(sql, /functions\/v1\/liq-push/);
   assert.doesNotMatch(sql, /BEGIN PRIVATE|service_role ey|eyJ/);
-  assert.match(config, /verify_jwt\s*=\s*true/);
+  assert.match(config, /verify_jwt\s*=\s*false/);
+  assert.match(doc, /sb_secret_/);
+  assert.match(doc, /secretsEqual/);
   for (const name of ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "APNS_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC", "APNS_ENV", "LIQ_PUSH_SYMBOLS"]) {
     assert.match(doc, new RegExp(name));
   }

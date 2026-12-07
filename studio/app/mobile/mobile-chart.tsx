@@ -34,14 +34,19 @@ import {
 import { MobileKeyLevelPrimitive } from "@/lib/mobile/key-level-primitive.ts";
 import { createMobileAlertSound, type MobileAlertSound } from "@/lib/mobile-alert-sound.ts";
 import { deliverNativeAlert, isNativeShell, requestNativeNotifications, type NativeAlertCooldown } from "@/lib/native-alerts.ts";
+import { LiqBreaksPanel } from "@/components/liq-breaks-panel";
 import {
   evaluateLiqClusterAlerts,
   liqClusterAlertLevels,
+  mergeSeenLiqLevels,
   readFiredLiqLevels,
   readLiqClusterAlertsEnabled,
+  readSeenLiqLevels,
   writeFiredLiqLevels,
   writeLiqClusterAlertsEnabled,
+  writeSeenLiqLevels,
   type FiredLiqLevels,
+  type SeenLiqLevels,
 } from "@/lib/mobile/liq-cluster-alerts.ts";
 import { readServerPushActive, shouldSkipLocalLiqNotification } from "@/lib/push/client.ts";
 import { configureNativeShell, disableServerPush, loadNativeAlertPlatform, registerServerPush } from "@/lib/native-runtime.ts";
@@ -289,6 +294,7 @@ export function MobileChart() {
   const cooldownRef = useRef<Record<string, number>>({});
   const nativeCooldownRef = useRef<NativeAlertCooldown>({});
   const liqFiredRef = useRef<FiredLiqLevels>({});
+  const liqSeenRef = useRef<SeenLiqLevels>({});
   const liqPrevRef = useRef<number | null>(null);
   const liqOnRef = useRef(true);
   const soundRef = useRef<MobileAlertSound | null>(null);
@@ -969,6 +975,7 @@ export function MobileChart() {
 
   useEffect(() => {
     liqFiredRef.current = readFiredLiqLevels(window.localStorage);
+    liqSeenRef.current = readSeenLiqLevels(window.localStorage);
     const enabled = readLiqClusterAlertsEnabled(window.localStorage);
     liqOnRef.current = enabled;
     const frame = window.requestAnimationFrame(() => setLiqClusterAlertsOn(enabled));
@@ -976,16 +983,28 @@ export function MobileChart() {
   }, []);
 
   useEffect(() => {
-    const live = candles.length ? candles[candles.length - 1].close : 0;
-    if (!(live > 0)) return;
+    const last = candles.length ? candles[candles.length - 1] : null;
+    const live = last?.close ?? 0;
+    if (!(live > 0) || !last) return;
     const prev = liqPrevRef.current;
     liqPrevRef.current = live;
-    if (!liqOnRef.current || !keyLevels || keyLevels.symbol !== symbol) return;
+    if (!keyLevels || keyLevels.symbol !== symbol) return;
+    const merged = mergeSeenLiqLevels({
+      symbol,
+      current: liqClusterAlertLevels(keyLevels),
+      seen: liqSeenRef.current,
+      now: Date.now(),
+    });
+    liqSeenRef.current = merged.seen;
+    writeSeenLiqLevels(window.localStorage, merged.seen);
+    if (!liqOnRef.current) return;
     const outcome = evaluateLiqClusterAlerts({
       symbol,
       prev,
       price: live,
-      levels: liqClusterAlertLevels(keyLevels),
+      high: last.high,
+      low: last.low,
+      levels: merged.levels,
       fired: liqFiredRef.current,
       now: Date.now(),
     });
@@ -1250,6 +1269,7 @@ export function MobileChart() {
           ))}
         </div>
         <div className="m-iconbar" role="toolbar" aria-label="Chart actions">
+          <LiqBreaksPanel symbol={symbol} variant="mobile" />
           <button type="button" className={`m-icon ${showDrawings ? "is-on" : ""}`} aria-label={showDrawings ? "Hide drawings" : "Show drawings"} aria-pressed={showDrawings} title="Drawings" onClick={() => setShowDrawings((value) => !value)}><MobileGlyph name="pencil" /></button>
           <button type="button" className={`m-icon ${showLiq ? "is-on" : ""} ${mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "is-empty" : ""}`} data-liq-state={mobileLiqToggleState(showLiq, boxes.length).toggle} aria-label={mobileLiqToggleState(showLiq, boxes.length).toggle === "empty" ? "Liquidation map on, no zones" : showLiq ? "Hide liquidation map" : "Show liquidation map"} aria-pressed={showLiq} title={liqNotice ?? "Liquidation"} data-action="liq" onClick={() => setShowLiq((value) => !value)}><MobileGlyph name="liq" /></button>
           <button type="button" className={`m-icon ${showWalls ? "is-on" : ""}`} aria-label={showWalls ? "Hide buy and sell walls" : "Show buy and sell walls"} aria-pressed={showWalls} title="Walls" data-action="key-walls" onClick={() => toggleKeyLevel("walls")}><MobileGlyph name="walls" /></button>
