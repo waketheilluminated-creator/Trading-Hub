@@ -1,5 +1,7 @@
 # liq-push is called by pg_cron with the service role key.
-# The gateway rejects a bearer it cannot verify. The function then allows only that service role key.
+# The platform-injected SUPABASE_SERVICE_ROLE_KEY is an sb_secret_ key. The gateway
+# rejects that bearer as a JWT, so verify_jwt stays off. The function compares the
+# bearer to the service role key in constant time and is the allow/deny boundary.
 
 [functions.liq-push]
-verify_jwt = true
+verify_jwt = false

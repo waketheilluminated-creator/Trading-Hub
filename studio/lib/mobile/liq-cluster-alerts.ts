@@ -11,11 +11,14 @@ import { formatAlertPrice } from "./touch.ts";
 
 export const LIQ_CLUSTER_ALERT_ENABLED_KEY = "th-mobile-liq-cluster-alert";
 export const LIQ_CLUSTER_FIRED_KEY = "th-mobile-liq-cluster-fired";
+export const LIQ_CLUSTER_SEEN_KEY = "th-mobile-liq-cluster-seen";
+/** Keep a vanished cluster long enough for the sweep that removed it to still alert. */
+export const LIQ_CLUSTER_SEEN_LOOKBACK_MS = 15 * 60 * 1000;
 /** Relative match. 0.2% keeps a 0.5% cluster bin distinct and absorbs quote jitter. */
 export const LIQ_CLUSTER_MATCH_RATIO = 0.002;
 
 export type LiqClusterAlertSide = "long" | "short";
-export type LiqClusterAlertDirection = "up" | "down" | "touch";
+export type LiqClusterAlertDirection = "up" | "down" | "touch" | "sweep";
 
 export type LiqClusterAlertLevel = {
   price: number;
@@ -23,6 +26,14 @@ export type LiqClusterAlertLevel = {
 };
 
 export type FiredLiqLevels = Record<string, number[]>;
+
+export type SeenLiqLevel = {
+  price: number;
+  side: LiqClusterAlertSide;
+  seenAt: number;
+};
+
+export type SeenLiqLevels = Record<string, SeenLiqLevel[]>;
 
 export type LiqClusterAlertFire = {
   id: string;
@@ -78,14 +89,25 @@ export function liqClusterAlertLevels(snapshot: {
   return out;
 }
 
-function directionOf(prev: number, price: number, level: number): LiqClusterAlertDirection {
-  if (prev < level && price > level) return "up";
-  if (prev > level && price < level) return "down";
-  return "touch";
-}
-
-function hits(prev: number, price: number, level: number): boolean {
-  return level >= Math.min(prev, price) && level <= Math.max(prev, price);
+/**
+ * Close-to-close crosses are up or down. A wick that trades through a level and closes
+ * back on the same side is a sweep. A kiss of the level that does not pass it is a touch.
+ */
+export function hitDirection(prev: number, close: number, low: number, high: number, level: number): LiqClusterAlertDirection | null {
+  if (!finite(prev) || !finite(close) || !finite(level)) return null;
+  const wickLow = finite(low) ? low : Math.min(prev, close);
+  const wickHigh = finite(high) ? high : Math.max(prev, close);
+  const bandLow = Math.min(wickLow, wickHigh);
+  const bandHigh = Math.max(wickLow, wickHigh);
+  if (prev < level && close > level) return "up";
+  if (prev > level && close < level) return "down";
+  const through = bandLow < level && bandHigh > level;
+  const sameSide = (prev - level) * (close - level) > 0;
+  if (through && sameSide) return "sweep";
+  const closeTouches = level >= Math.min(prev, close) && level <= Math.max(prev, close);
+  const wickTouches = level >= bandLow && level <= bandHigh;
+  if (closeTouches || wickTouches) return "touch";
+  return null;
 }
 
 function alreadyFired(fired: FiredLiqLevels, symbol: string, price: number): boolean {
@@ -97,6 +119,8 @@ export function evaluateLiqClusterAlerts(input: {
   symbol: string;
   prev: number | null;
   price: number;
+  high?: number;
+  low?: number;
   levels: readonly LiqClusterAlertLevel[];
   fired: FiredLiqLevels;
   now: number;
@@ -106,8 +130,8 @@ export function evaluateLiqClusterAlerts(input: {
   const fires: LiqClusterAlertFire[] = [];
   for (const level of input.levels) {
     if (!finite(level.price) || alreadyFired(fired, input.symbol, level.price)) continue;
-    if (!hits(input.prev, input.price, level.price)) continue;
-    const direction = directionOf(input.prev, input.price, level.price);
+    const direction = hitDirection(input.prev, input.price, input.low ?? Number.NaN, input.high ?? Number.NaN, level.price);
+    if (!direction) continue;
     fired[input.symbol].push(level.price);
     fires.push({
       id: `${input.symbol}:${level.side}:${level.price}:${input.now}`,
@@ -124,6 +148,68 @@ export function evaluateLiqClusterAlerts(input: {
     });
   }
   return { fires, fired };
+}
+
+export function mergeSeenLiqLevels(input: {
+  symbol: string;
+  current: readonly LiqClusterAlertLevel[];
+  seen: SeenLiqLevels;
+  now: number;
+  lookbackMs?: number;
+}): { levels: LiqClusterAlertLevel[]; seen: SeenLiqLevels } {
+  const cutoff = input.now - (input.lookbackMs ?? LIQ_CLUSTER_SEEN_LOOKBACK_MS);
+  const next: SeenLiqLevels = {};
+  for (const [symbol, rows] of Object.entries(input.seen)) {
+    if (symbol === input.symbol || !/^[A-Z0-9]{2,20}USDT$/.test(symbol) || !Array.isArray(rows)) continue;
+    const kept = rows.filter((row) => finite(row.price) && finite(row.seenAt) && row.seenAt >= cutoff);
+    if (kept.length > 0) next[symbol] = kept.slice(-100);
+  }
+  const combined: SeenLiqLevel[] = (input.seen[input.symbol] ?? []).filter((row) => finite(row.price) && finite(row.seenAt) && row.seenAt >= cutoff);
+  for (const level of input.current) {
+    if (!finite(level.price)) continue;
+    const side: LiqClusterAlertSide = level.side === "short" ? "short" : "long";
+    const match = combined.find((row) => row.side === side && sameLiqLevel(row.price, level.price));
+    if (match) {
+      match.price = level.price;
+      match.seenAt = input.now;
+    } else {
+      combined.push({ price: level.price, side, seenAt: input.now });
+    }
+  }
+  if (combined.length > 0) next[input.symbol] = combined.slice(-100);
+  return { levels: combined.map((row) => ({ price: row.price, side: row.side })), seen: next };
+}
+
+export function readSeenLiqLevels(storage: StorageLike | null | undefined): SeenLiqLevels {
+  try {
+    const raw = storage?.getItem(LIQ_CLUSTER_SEEN_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const book: SeenLiqLevels = {};
+    for (const [symbol, rows] of Object.entries(parsed)) {
+      if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol) || !Array.isArray(rows)) continue;
+      const kept: SeenLiqLevel[] = [];
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const item = row as { price?: unknown; side?: unknown; seenAt?: unknown };
+        if (!finite(item.price) || !finite(item.seenAt)) continue;
+        kept.push({ price: item.price, side: item.side === "short" ? "short" : "long", seenAt: item.seenAt });
+      }
+      if (kept.length > 0) book[symbol] = kept.slice(-100);
+    }
+    return book;
+  } catch {
+    return {};
+  }
+}
+
+export function writeSeenLiqLevels(storage: StorageLike | null | undefined, seen: SeenLiqLevels): void {
+  try {
+    storage?.setItem(LIQ_CLUSTER_SEEN_KEY, JSON.stringify(seen));
+  } catch {
+    /* private mode */
+  }
 }
 
 export function readFiredLiqLevels(storage: StorageLike | null | undefined): FiredLiqLevels {

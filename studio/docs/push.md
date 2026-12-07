@@ -32,7 +32,7 @@ The cron job POSTs to `{project_url}/functions/v1/liq-push` with `Authorization:
 
 ## Edge function secrets
 
-Deploy `supabase/functions/liq-push`. `supabase/config.toml` sets `verify_jwt = true`, so the gateway rejects a bearer that is not a project JWT. The function then requires the bearer to equal `SUPABASE_SERVICE_ROLE_KEY`. An anon key is not enough.
+Deploy `supabase/functions/liq-push` as one bundle (`supabase functions deploy liq-push`). `supabase/config.toml` sets `verify_jwt = false`. The platform-injected `SUPABASE_SERVICE_ROLE_KEY` is an `sb_secret_` key, and the gateway rejects that bearer as a JWT when verification is on. The function still compares the bearer to `SUPABASE_SERVICE_ROLE_KEY` in constant time (`secretsEqual` in `studio/lib/push/watch.ts`). An anon key is not enough.
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are injected into Edge Functions. Set the rest under Edge Function secrets:
 

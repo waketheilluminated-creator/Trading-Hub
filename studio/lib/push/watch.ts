@@ -2,6 +2,8 @@
  * Minute watcher. A bearer that is not the service role key is rejected before any
  * price fetch, database write, or APNs call. Device tokens are sent only to Apple.
  */
+import { runLiqBreakJob } from "../liq-breaks-job.ts";
+import { createSupabaseBreakStore, type LiqBreakStore } from "../liq-breaks-store.ts";
 import { apnsPushRequest, buildApnsJwt, parseApnsEnv, shouldDisableToken } from "./apns.ts";
 import { isApnsToken } from "./input.ts";
 import { readSupabaseEnv, type EnvSource } from "./register.ts";
@@ -16,6 +18,7 @@ const DEFAULT_KLINES = "https://trading-hub-iota.vercel.app/api/klines";
 export type LiqPushDeps = {
   source: EnvSource;
   store: PushWatchStore;
+  breaks?: LiqBreakStore;
   fetchImpl: typeof fetch;
   nowSeconds: () => number;
 };
@@ -71,6 +74,13 @@ function httpsEndpoint(raw: string | undefined, fallback: string, suffix: string
   return `${url.origin}${path}`;
 }
 
+export function readPushMarketUrls(source: EnvSource): { keyLevelsUrl: string; klinesUrl: string } | null {
+  const keyLevelsUrl = httpsEndpoint(source.LIQ_PUSH_KEY_LEVELS_URL, DEFAULT_KEY_LEVELS, KEY_LEVELS_SUFFIX);
+  const klinesUrl = httpsEndpoint(source.LIQ_PUSH_KLINES_URL, DEFAULT_KLINES, KLINES_SUFFIX);
+  if (!keyLevelsUrl || !klinesUrl) return null;
+  return { keyLevelsUrl, klinesUrl };
+}
+
 function readReady(source: EnvSource): Ready | null {
   const supabase = readSupabaseEnv(source);
   if (!supabase.ok) return null;
@@ -79,12 +89,12 @@ function readReady(source: EnvSource): Ready | null {
   const teamId = source.APNS_TEAM_ID?.trim() ?? "";
   const topic = source.APNS_TOPIC?.trim() ?? "";
   const pem = source.APNS_KEY_P8 ?? "";
-  const keyLevelsUrl = httpsEndpoint(source.LIQ_PUSH_KEY_LEVELS_URL, DEFAULT_KEY_LEVELS, KEY_LEVELS_SUFFIX);
-  const klinesUrl = httpsEndpoint(source.LIQ_PUSH_KLINES_URL, DEFAULT_KLINES, KLINES_SUFFIX);
+  const urls = readPushMarketUrls(source);
   if (!apnsEnv || !/^[A-Za-z0-9]{10}$/.test(keyId) || !/^[A-Z0-9]{10}$/.test(teamId)) return null;
   if (!/^[A-Za-z0-9.-]{3,80}$/.test(topic) || !topic.includes(".")) return null;
   if (pem.trim().length < 40) return null;
-  if (!keyLevelsUrl || !klinesUrl) return null;
+  if (!urls) return null;
+  const { keyLevelsUrl, klinesUrl } = urls;
   return {
     pem,
     keyId,
@@ -117,6 +127,18 @@ export async function handleLiqPush(request: Request, deps: LiqPushDeps): Promis
   const configured = readSupabaseEnv(deps.source);
   if (!configured.ok) return unavailable();
   if (!secretsEqual(bearer(request), configured.serviceRoleKey)) return json(401, { ok: false, error: "Unauthorized." });
+  if (deps.breaks) {
+    const urls = readPushMarketUrls(deps.source);
+    if (!urls) return unavailable();
+    return runLiqBreakJob({
+      source: deps.source,
+      store: deps.store,
+      breaks: deps.breaks,
+      fetchImpl: deps.fetchImpl,
+      nowSeconds: deps.nowSeconds,
+      urls,
+    });
+  }
   const ready = readReady(deps.source);
   if (!ready) return unavailable();
   let jwt: string;
@@ -200,6 +222,7 @@ export async function handleLiqPush(request: Request, deps: LiqPushDeps): Promis
 
 export function handleLiqPushRequest(request: Request, source: EnvSource = process.env, fetchImpl: typeof fetch = fetch): Promise<Response> {
   const env = readSupabaseEnv(source);
+  const breaks = env.ok ? createSupabaseBreakStore(env, fetchImpl) : undefined;
   const store: PushWatchStore = env.ok
     ? createSupabaseWatchStore(env, fetchImpl)
     : {
@@ -211,6 +234,7 @@ export function handleLiqPushRequest(request: Request, source: EnvSource = proce
   return handleLiqPush(request, {
     source,
     store,
+    breaks,
     fetchImpl,
     nowSeconds: () => Math.floor(Date.now() / 1000),
   });
