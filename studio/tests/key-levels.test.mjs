@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { loadFixture, parseReferenceCsv, scoreSnapshot } from "../../scripts/validate_liq_reference.mjs";
 import {
   KEY_LEVEL_BIN_PCT,
   KEY_LEVEL_LEVERAGE_TIERS,
@@ -12,6 +13,7 @@ import {
   KEY_LEVEL_WINDOW_MS,
   buildKeyLevelLadder,
   computeLiquidationClusters,
+  longShareOfBar,
   maxPainFromLots,
   nearestExpiryMaxPain,
   openedNotional,
@@ -30,7 +32,10 @@ import {
   loadKeyLevels,
   mergeDepthBooks,
   okxFullBookUrl,
+  attachTakerRatio,
+  parseBinanceClusterKlines,
   parseBinanceDepthBook,
+  parseOkxTakerVolume,
   parseBitfinexDepthBook,
   parseCoinbaseDepthBook,
   parseHyperliquidDepthBook,
@@ -51,6 +56,7 @@ function bar(hoursAgo, overrides = {}) {
     close,
     quoteVol: overrides.quoteVol ?? 0,
     oiUsd: overrides.oiUsd ?? null,
+    takerBuyRatio: overrides.takerBuyRatio ?? null,
   };
 }
 
@@ -61,6 +67,85 @@ test("opened notional is the OI increase capped by traded volume, so churn does 
   assert.equal(openedNotional(0, 50), 0);
   assert.equal(openedNotional(100, 300), 100);
   assert.equal(openedNotional(-5, 10), 0);
+});
+
+test("taker-buy share splits an OI increase and is clamped to 20-80 percent", () => {
+  assert.equal(longShareOfBar({ quoteVol: 1000 }), 0.5);
+  assert.equal(longShareOfBar({ quoteVol: 1000, takerBuyRatio: null }), 0.5);
+  assert.equal(longShareOfBar({ quoteVol: 1000, takerBuyRatio: 0.7 }), 0.7);
+  assert.equal(longShareOfBar({ quoteVol: 1000, takerBuyRatio: 1 }), 0.8);
+  assert.equal(longShareOfBar({ quoteVol: 1000, takerBuyRatio: 0 }), 0.2);
+  assert.equal(longShareOfBar({ quoteVol: 0, takerBuyRatio: 0.9 }), 0.5);
+  const opened = 1000;
+  const clusters = computeLiquidationClusters({
+    mark: 100,
+    asOf: AS_OF,
+    series: [[
+      bar(3, { oiUsd: 1000, close: 100 }),
+      bar(2, { quoteVol: opened, oiUsd: 2000, close: 100, low: 99, high: 101, takerBuyRatio: 0.8 }),
+      bar(1, { quoteVol: 0, oiUsd: 2000, close: 100, low: 99, high: 101 }),
+    ]],
+  });
+  assert.ok(Math.abs(clusters.long.intensityUsd - opened * 0.8 * 0.3) < 1e-9);
+  assert.ok(Math.abs(clusters.short.intensityUsd - opened * 0.2 * 0.3) < 1e-9);
+});
+
+test("an open-interest decrease scales that venue's open levels by the fraction that remains", () => {
+  const opened = 2000;
+  const clusters = computeLiquidationClusters({
+    mark: 100,
+    asOf: AS_OF,
+    series: [[
+      bar(4, { oiUsd: 1000, close: 100 }),
+      bar(3, { quoteVol: opened, oiUsd: 3000, close: 100, low: 99, high: 101 }),
+      bar(2, { quoteVol: 0, oiUsd: 2000, close: 100, low: 99, high: 101 }),
+      bar(1, { quoteVol: 0, oiUsd: 2000, close: 100, low: 99, high: 101 }),
+    ]],
+  });
+  assert.ok(Math.abs(clusters.long.intensityUsd - opened * 0.5 * 0.3 * (2000 / 3000)) < 1e-9);
+  assert.ok(Math.abs(clusters.short.intensityUsd - opened * 0.5 * 0.3 * (2000 / 3000)) < 1e-9);
+  const otherVenue = computeLiquidationClusters({
+    mark: 100,
+    asOf: AS_OF,
+    series: [
+      [
+        bar(4, { oiUsd: 1000, close: 100 }),
+        bar(3, { quoteVol: 1000, oiUsd: 2000, close: 100, low: 99, high: 101 }),
+        bar(1, { quoteVol: 0, oiUsd: 2000, close: 100, low: 99, high: 101 }),
+      ],
+      [
+        bar(4, { oiUsd: 5000, close: 100 }),
+        bar(3, { quoteVol: 1000, oiUsd: 6000, close: 100, low: 99, high: 101 }),
+        bar(2, { quoteVol: 0, oiUsd: 3000, close: 100, low: 99, high: 101 }),
+        bar(1, { quoteVol: 0, oiUsd: 3000, close: 100, low: 99, high: 101 }),
+      ],
+    ],
+  });
+  assert.ok(Math.abs(otherVenue.long.intensityUsd - (1000 * 0.5 * 0.3 + 1000 * 0.5 * 0.3 * (3000 / 6000))) < 1e-9);
+});
+
+test("the legacy model stays 50/50 and does not scale levels down when open interest falls", () => {
+  const series = [[
+    bar(4, { oiUsd: 1000, close: 100 }),
+    bar(3, { quoteVol: 1000, oiUsd: 2000, close: 100, low: 99, high: 101, takerBuyRatio: 0.8 }),
+    bar(2, { quoteVol: 0, oiUsd: 1000, close: 100, low: 99, high: 101 }),
+    bar(1, { quoteVol: 0, oiUsd: 1000, close: 100, low: 99, high: 101 }),
+  ]];
+  const legacy = computeLiquidationClusters({ mark: 100, asOf: AS_OF, series, model: "legacy" });
+  assert.equal(legacy.long.intensityUsd, 1000 * 0.5 * 0.3);
+  assert.equal(legacy.short.intensityUsd, 1000 * 0.5 * 0.3);
+});
+
+test("Binance klines and OKX taker volume become a buy ratio on the bar", () => {
+  const bars = parseBinanceClusterKlines([[1_700_000_000_000, "100", "101", "99", "100.5", "10", 1_700_003_599_999, "1000", 20, "6", "800", "0"]]);
+  assert.equal(bars.length, 1);
+  assert.equal(bars[0].quoteVol, 1000);
+  assert.equal(bars[0].takerBuyRatio, 0.8);
+  const ratios = parseOkxTakerVolume({ code: "0", data: [["1700000000000", "30", "70"], ["nope"], ["1700003600000", "0", "0"]] });
+  assert.deepEqual(ratios, [{ time: 1700000000000, ratio: 0.7 }]);
+  assert.equal(parseOkxTakerVolume({ code: "51000", data: [] }).length, 0);
+  const attached = attachTakerRatio([{ time: 1700000000000, open: 1, high: 1, low: 1, close: 1, quoteVol: 10, oiUsd: 5 }], ratios);
+  assert.equal(attached[0].takerBuyRatio, 0.7);
 });
 
 test("24h clusters use 0.5% bins, the H2 leverage mix, and ignore bars outside the window", () => {
@@ -660,6 +745,31 @@ test("bybit uses limit 500 when 1000 is rejected and does not need the second ho
   assert.equal(calls.some((url) => url.includes("limit=500")), true);
 });
 
+test("the 13:16 public fixture reproduces the stored clusters and the cohort trims intensity", () => {
+  assert.throws(() => parseReferenceCsv("time,symbol\n"), /CSV header/);
+  const rows = parseReferenceCsv(readFileSync(new URL("../../tools/liq-estimator/fixtures/cg_key_levels.csv", import.meta.url), "utf8"));
+  const btc = rows.find((row) => row.symbol === "BTCUSDT" && row.time === "2026-12-07T13:16:00Z");
+  assert.equal(btc.cgShort, 47477.2);
+  assert.equal(btc.cgLong, null);
+  const pengu = rows.find((row) => row.symbol === "PENGUUSDT" && row.time === "2026-12-07T13:16:00Z");
+  assert.equal(pengu.cgLongUsd, 35300);
+  const fixture = loadFixture(readFileSync(new URL("../../tools/liq-estimator/fixtures/key_levels_public.json", import.meta.url), "utf8"));
+  const snap = fixture.get("2026-12-07T13:16:00Z|BTCUSDT");
+  const scored = scoreSnapshot({ mark: snap.mark, asOf: Date.parse(snap.time), series: snap.series, cgShort: btc.cgShort, cgShortUsd: btc.cgShortUsd, cgLong: null, cgLongUsd: null });
+  assert.ok(Math.abs(scored.legacy.short.price - 48805.9) < 0.2);
+  assert.ok(Math.abs(scored.legacy.short.usd - 47.8e6) / 47.8e6 < 0.02);
+  assert.ok(Math.abs(scored.legacy.short.priceGap - 0.028) < 0.001);
+  assert.ok(scored.cohort.short.sizeRatio < scored.legacy.short.sizeRatio);
+  assert.equal(scored.legacy.long.priceGap, null);
+  const ant = fixture.get("2026-12-07T13:16:00Z|ANTUSDT");
+  const antRow = rows.find((row) => row.symbol === "ANTUSDT" && row.time === "2026-12-07T13:16:00Z");
+  const antScore = scoreSnapshot({ mark: ant.mark, asOf: Date.parse(ant.time), series: ant.series, cgShort: antRow.cgShort, cgShortUsd: antRow.cgShortUsd, cgLong: antRow.cgLong, cgLongUsd: antRow.cgLongUsd });
+  assert.ok(Math.abs(antScore.legacy.short.price - 127.87) < 0.05);
+  assert.ok(Math.abs(antScore.legacy.long.price - 115.21) < 0.05);
+  assert.ok(antScore.cohort.short.sizeRatio < antScore.legacy.short.sizeRatio);
+  assert.equal(fixture.get("2026-12-07T11:00:00Z|BTCUSDT").symbol, "BTCUSDT");
+});
+
 test("symbols other than BTC, ETH, and SOL do not call kraken, gate, or bybit books", async () => {
   const calls = [];
   const fetchImpl = async (url) => {
@@ -698,7 +808,7 @@ function hourly(count, price) {
   const rows = [];
   for (let i = count; i >= 1; i -= 1) {
     const open = AS_OF - i * HOUR;
-    rows.push([open, String(price), String(price + 10), String(price - 10), String(price), "12", open + HOUR - 1, "1200000", "10", "6", "600", "0"]);
+    rows.push([open, String(price), String(price + 10), String(price - 10), String(price), "12", open + HOUR - 1, "1200000", "10", "6", "600000", "0"]);
   }
   return rows;
 }

@@ -24,9 +24,14 @@ export const KEY_LEVELS_STORAGE_KEY = "th-key-levels";
 const MAX_INSTRUMENT_OI = 1e7;
 const SETTLEMENT_HOUR_UTC = 8;
 
+/** Taker-buy share is clamped here. A one-sided print still leaves the other side of a matched open. */
+export const KEY_LEVEL_LONG_SHARE_MIN = 0.2;
+export const KEY_LEVEL_LONG_SHARE_MAX = 0.8;
 export const KEY_LEVELS_METHOD =
   "Liquidation clusters: for each hour in the last 24h, opened notional is the open-interest increase capped by that hour's quote volume. Volume with no OI increase is churn and adds nothing. " +
-  "That notional is split 50/50 long/short across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
+  "That notional is split long/short by the bar's taker-buy share, clamped to 20–80%, or 50/50 when the venue does not publish taker volume. " +
+  "It is spread across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
+  "When open interest falls, every still-open level from that venue is scaled by the fraction of open interest that remains. " +
   "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 8% from the mark, are dropped. " +
   "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. The cluster is the strongest bin on each side; its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
@@ -41,6 +46,8 @@ export type ClusterBar = {
   close: number;
   quoteVol: number;
   oiUsd: number | null;
+  /** Taker-buy volume divided by total volume. Missing means the venue did not publish it. */
+  takerBuyRatio?: number | null;
 };
 
 export type LiqCluster = {
@@ -131,9 +138,21 @@ export function openedNotional(quoteVol: number, deltaOi: number): number {
   return Math.min(vol, delta);
 }
 
+/**
+ * Long share of a new open. Binance publishes taker-buy quote volume; OKX publishes
+ * taker buy and sell contracts. Either becomes a ratio on the bar. No ratio → 50/50.
+ * The clamp keeps a matched open from putting the whole increase on one side.
+ */
+export function longShareOfBar(bar: { quoteVol?: number; takerBuyRatio?: number | null }): number {
+  const ratio = bar.takerBuyRatio;
+  if (ratio == null || !Number.isFinite(ratio)) return 0.5;
+  if (!(bar.quoteVol != null && bar.quoteVol > 0)) return 0.5;
+  return Math.min(KEY_LEVEL_LONG_SHARE_MAX, Math.max(KEY_LEVEL_LONG_SHARE_MIN, ratio));
+}
+
 type Level = { side: "long" | "short"; price: number; usd: number };
 
-function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: number, windowMs: number): Level[] {
+function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: number, windowMs: number, model: "legacy" | "cohort"): Level[] {
   const sorted = bars
     .filter((bar) => bar && Number.isFinite(bar.time) && Number.isFinite(bar.close) && bar.close > 0)
     .slice()
@@ -146,8 +165,17 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
     const prev = sorted[i - 1];
     if (!prev || prev.oiUsd == null || bar.oiUsd == null) continue;
     if (!Number.isFinite(prev.oiUsd) || !Number.isFinite(bar.oiUsd) || prev.oiUsd < 0 || bar.oiUsd < 0) continue;
-    const opened = openedNotional(bar.quoteVol, bar.oiUsd - prev.oiUsd);
+    const delta = bar.oiUsd - prev.oiUsd;
+    if (delta < 0 && prev.oiUsd > 0) {
+      if (model === "cohort") {
+        const factor = Math.max(0, bar.oiUsd / prev.oiUsd);
+        for (const level of levels) level.usd *= factor;
+      }
+      continue;
+    }
+    const opened = openedNotional(bar.quoteVol, delta);
     if (!(opened > 0)) continue;
+    const share = model === "legacy" ? 0.5 : longShareOfBar(bar);
     let pathMin = mark;
     let pathMax = mark;
     for (let j = i + 1; j < sorted.length; j += 1) {
@@ -155,15 +183,16 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
       if (Number.isFinite(sorted[j].high)) pathMax = Math.max(pathMax, sorted[j].high);
     }
     for (const tier of KEY_LEVEL_LEVERAGE_TIERS) {
-      const usd = opened * 0.5 * tier.weight;
-      if (!(usd > 0) || !(tier.lev > 1)) continue;
+      if (!(tier.lev > 1) || !(tier.weight > 0)) continue;
+      const longUsd = opened * share * tier.weight;
+      const shortUsd = opened * (1 - share) * tier.weight;
       const longPrice = bar.close * (1 - 1 / tier.lev + KEY_LEVEL_MAINT_MARGIN);
       const shortPrice = bar.close * (1 + 1 / tier.lev - KEY_LEVEL_MAINT_MARGIN);
-      if (pathMin > longPrice && longPrice < mark && longPrice > 0 && (mark - longPrice) / mark <= KEY_LEVEL_MAX_DISTANCE) {
-        levels.push({ side: "long", price: longPrice, usd });
+      if (longUsd > 0 && pathMin > longPrice && longPrice < mark && longPrice > 0 && (mark - longPrice) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+        levels.push({ side: "long", price: longPrice, usd: longUsd });
       }
-      if (pathMax < shortPrice && shortPrice > mark && (shortPrice - mark) / mark <= KEY_LEVEL_MAX_DISTANCE) {
-        levels.push({ side: "short", price: shortPrice, usd });
+      if (shortUsd > 0 && pathMax < shortPrice && shortPrice > mark && (shortPrice - mark) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+        levels.push({ side: "short", price: shortPrice, usd: shortUsd });
       }
     }
   }
@@ -198,11 +227,14 @@ export function computeLiquidationClusters(input: {
   asOf: number;
   series: readonly (readonly ClusterBar[])[];
   windowMs?: number;
+  /** `legacy` is the flat 50/50 model with no close-out. Production and the default are `cohort`. */
+  model?: "legacy" | "cohort";
 }): { long: LiqCluster | null; short: LiqCluster | null; longTop: LiqCluster[]; shortTop: LiqCluster[] } {
   if (!Number.isFinite(input.mark) || !(input.mark > 0) || !Number.isFinite(input.asOf)) return { ...EMPTY_CLUSTERS, longTop: [], shortTop: [] };
   const windowMs = input.windowMs ?? KEY_LEVEL_WINDOW_MS;
+  const model = input.model ?? "cohort";
   const levels: Level[] = [];
-  for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs));
+  for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs, model));
   const longTop = rankClusters(levels, "long", input.mark);
   const shortTop = rankClusters(levels, "short", input.mark);
   return { long: longTop[0] ?? null, short: shortTop[0] ?? null, longTop, shortTop };
