@@ -131,6 +131,7 @@ import { SymbolSearchDialog, type SymbolSearchMarket } from "@/components/symbol
 import { AlertDialog } from "@/components/alert-dialog";
 import { OptionsExpiryCard } from "@/components/options-expiry-card";
 import { fitChartView } from "@/lib/chart-fit.ts";
+import { attachPriceAxisGestures } from "@/lib/price-axis-gesture.ts";
 import { formatPriceWithPrecision, historyRetryDelayMs, inferTickFromCandles, precisionFromTick, priceFormatForTick, roundToTick } from "@/lib/price-precision.ts";
 import { AlertManager, AlertToasts, useAlertFeed } from "@/components/alert-manager";
 import { ZONE_ALERT_LABEL, alertsApi } from "@/lib/alerts/client.ts";
@@ -866,10 +867,12 @@ export function TradingWorkspace() {
     liqHeatmapPrimitiveRef.current = liqHeatmapPrimitive;
     drawingControllerRef.current = drawingController;
     drawingSaveSchedulerRef.current = drawingSaveScheduler;
+    const detachPriceAxis = chartHost.current ? attachPriceAxisGestures(chartHost.current, chart) : () => {};
     drawingController.attach(chartHost.current);
     drawingPrimitive.setState(drawingsRef.current, drawingController.getSession(), candleTimesRef.current);
     setChartVersion((value) => value + 1);
     return () => {
+      detachPriceAxis();
       drawingSaveScheduler.flush();
       drawingController.detach();
       candleSeries.detachPrimitive(liqHeatmapPrimitive);
