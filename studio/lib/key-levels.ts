@@ -8,6 +8,14 @@ export const KEY_LEVEL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const KEY_LEVEL_BIN_PCT = 0.5;
 /** 24h key-level map. The 10x wing is about 9.5% from entry, outside this window. */
 export const KEY_LEVEL_MAX_DISTANCE = 0.08;
+/**
+ * CoinGlass key-level ranges step from ±1% to ±8%. ±3% leaves out the PENGU
+ * short that sits near 5.8% on every read so far. ±6% is the narrowest of those
+ * steps that includes it, and on 13:16, 13:40, and 14:10 it did not move any
+ * other reference side the wrong way. A bin still has to be half the peak.
+ */
+export const KEY_LEVEL_PROXIMITY = 0.06;
+export const KEY_LEVEL_PROXIMITY_FLOOR = 0.5;
 export const KEY_LEVEL_WALL_BAND = 0.1;
 /** Sum resting size across ticks this close before ranking a wall. */
 export const KEY_LEVEL_WALL_BUCKET_PCT = 0.1;
@@ -30,16 +38,23 @@ export const KEY_LEVEL_LEVERAGE_TIERS: readonly { lev: number; weight: number }[
   { lev: 100, weight: 0.15 },
 ];
 export const KEY_LEVELS_POLL_MS = 60_000;
-export const KEY_LEVELS_CACHE_MS = 60_000;
+/** Short enough that the minute job cannot store a mark from the previous minute. */
+export const KEY_LEVELS_CACHE_MS = 15_000;
 export const KEY_LEVELS_STORAGE_KEY = "th-key-levels";
 const MAX_INSTRUMENT_OI = 1e7;
 const SETTLEMENT_HOUR_UTC = 8;
 
+/** Taker-buy share is clamped here. A one-sided print still leaves the other side of a matched open. */
+export const KEY_LEVEL_LONG_SHARE_MIN = 0.2;
+export const KEY_LEVEL_LONG_SHARE_MAX = 0.8;
 export const KEY_LEVELS_METHOD =
   "Liquidation clusters: for each hour in the last 24h, opened notional is the open-interest increase capped by that hour's quote volume. Volume with no OI increase is churn and adds nothing. " +
-  "That notional is split 50/50 long/short across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
+  "That notional is split long/short by the bar's taker-buy share, clamped to 20–80%, or 50/50 when the venue does not publish taker volume. " +
+  "It is spread across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
+  "When open interest falls, every still-open level from that venue is scaled by the fraction of open interest that remains. " +
   "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 8% from the mark, are dropped. " +
-  "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. Every remaining bin is shown, up to 60 levels, keeping those closest to the mark when the cap binds. Prices within 0.2% on the same side collapse to the stronger bin. The headline cluster on each side is the strongest bin; its price is the intensity-weighted average. " +
+  "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. Every remaining bin is shown, up to 60 levels, keeping those closest to the mark when the cap binds. Prices within 0.2% on the same side collapse to the stronger bin. " +
+  "The key level on each side is the strongest cluster within 6% of the mark that is at least half that side's peak, weighted toward the nearer cluster; otherwise it is the peak. Its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
   "Order walls: levels within ±10% of mark are summed in 0.1% bins, then the two largest bins on each side are kept per venue and market. " +
   "Max pain: dollar intrinsic value, open interest times |settlement − strike|, summed across Deribit and OKX (Bybit and Binance when their public books answer) on the nearest expiry before 08:00 UTC.";
@@ -52,6 +67,8 @@ export type ClusterBar = {
   close: number;
   quoteVol: number;
   oiUsd: number | null;
+  /** Taker-buy volume divided by total volume. Missing means the venue did not publish it. */
+  takerBuyRatio?: number | null;
 };
 
 export type LiqCluster = {
@@ -142,9 +159,21 @@ export function openedNotional(quoteVol: number, deltaOi: number): number {
   return Math.min(vol, delta);
 }
 
+/**
+ * Long share of a new open. Binance publishes taker-buy quote volume; OKX publishes
+ * taker buy and sell contracts. Either becomes a ratio on the bar. No ratio → 50/50.
+ * The clamp keeps a matched open from putting the whole increase on one side.
+ */
+export function longShareOfBar(bar: { quoteVol?: number; takerBuyRatio?: number | null }): number {
+  const ratio = bar.takerBuyRatio;
+  if (ratio == null || !Number.isFinite(ratio)) return 0.5;
+  if (!(bar.quoteVol != null && bar.quoteVol > 0)) return 0.5;
+  return Math.min(KEY_LEVEL_LONG_SHARE_MAX, Math.max(KEY_LEVEL_LONG_SHARE_MIN, ratio));
+}
+
 type Level = { side: "long" | "short"; price: number; usd: number };
 
-function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: number, windowMs: number): Level[] {
+function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: number, windowMs: number, model: "legacy" | "cohort"): Level[] {
   const sorted = bars
     .filter((bar) => bar && Number.isFinite(bar.time) && Number.isFinite(bar.close) && bar.close > 0)
     .slice()
@@ -157,8 +186,17 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
     const prev = sorted[i - 1];
     if (!prev || prev.oiUsd == null || bar.oiUsd == null) continue;
     if (!Number.isFinite(prev.oiUsd) || !Number.isFinite(bar.oiUsd) || prev.oiUsd < 0 || bar.oiUsd < 0) continue;
-    const opened = openedNotional(bar.quoteVol, bar.oiUsd - prev.oiUsd);
+    const delta = bar.oiUsd - prev.oiUsd;
+    if (delta < 0 && prev.oiUsd > 0) {
+      if (model === "cohort") {
+        const factor = Math.max(0, bar.oiUsd / prev.oiUsd);
+        for (const level of levels) level.usd *= factor;
+      }
+      continue;
+    }
+    const opened = openedNotional(bar.quoteVol, delta);
     if (!(opened > 0)) continue;
+    const share = model === "legacy" ? 0.5 : longShareOfBar(bar);
     let pathMin = mark;
     let pathMax = mark;
     for (let j = i + 1; j < sorted.length; j += 1) {
@@ -166,15 +204,16 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
       if (Number.isFinite(sorted[j].high)) pathMax = Math.max(pathMax, sorted[j].high);
     }
     for (const tier of KEY_LEVEL_LEVERAGE_TIERS) {
-      const usd = opened * 0.5 * tier.weight;
-      if (!(usd > 0) || !(tier.lev > 1)) continue;
+      if (!(tier.lev > 1) || !(tier.weight > 0)) continue;
+      const longUsd = opened * share * tier.weight;
+      const shortUsd = opened * (1 - share) * tier.weight;
       const longPrice = bar.close * (1 - 1 / tier.lev + KEY_LEVEL_MAINT_MARGIN);
       const shortPrice = bar.close * (1 + 1 / tier.lev - KEY_LEVEL_MAINT_MARGIN);
-      if (pathMin > longPrice && longPrice < mark && longPrice > 0 && (mark - longPrice) / mark <= KEY_LEVEL_MAX_DISTANCE) {
-        levels.push({ side: "long", price: longPrice, usd });
+      if (longUsd > 0 && pathMin > longPrice && longPrice < mark && longPrice > 0 && (mark - longPrice) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+        levels.push({ side: "long", price: longPrice, usd: longUsd });
       }
-      if (pathMax < shortPrice && shortPrice > mark && (shortPrice - mark) / mark <= KEY_LEVEL_MAX_DISTANCE) {
-        levels.push({ side: "short", price: shortPrice, usd });
+      if (shortUsd > 0 && pathMax < shortPrice && shortPrice > mark && (shortPrice - mark) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+        levels.push({ side: "short", price: shortPrice, usd: shortUsd });
       }
     }
   }
@@ -234,6 +273,40 @@ function rankClusters(levels: readonly Level[], side: "long" | "short", mark: nu
   return ranked;
 }
 
+/**
+ * Headline cluster for one side. Chart bins stay on the display selector.
+ * The band is 6% of the mark. Inside it, score is intensity times the fraction of the band still left,
+ * so a slightly smaller nearer cluster beats a larger one at the edge.
+ * A bin below half the side's peak never displaces that peak.
+ * A third-of-peak floor would catch the nearer 15:16 PENGU long and move the 14:10 ANT short off 127.8. Half stays.
+ */
+export function pickKeyLevel(
+  clusters: readonly LiqCluster[],
+  side: "long" | "short",
+  mark: number,
+  options?: { band?: number; floor?: number; distanceWeight?: boolean },
+): LiqCluster | null {
+  if (!(mark > 0) || !Number.isFinite(mark)) return null;
+  const band = options?.band ?? KEY_LEVEL_PROXIMITY;
+  const floor = options?.floor ?? KEY_LEVEL_PROXIMITY_FLOOR;
+  const distanceWeight = options?.distanceWeight ?? true;
+  const same = clusters.filter((cluster) => cluster.side === side && cluster.intensityUsd > 0 && cluster.price > 0 && Number.isFinite(cluster.price));
+  if (!same.length || !(band > 0)) return null;
+  const peak = Math.max(...same.map((cluster) => cluster.intensityUsd));
+  const inside = same.filter((cluster) => Math.abs(cluster.price - mark) / mark <= band && cluster.intensityUsd >= floor * peak);
+  const pool = inside.length ? inside : [same.slice().sort((a, b) => b.intensityUsd - a.intensityUsd)[0]];
+  const score = (cluster: LiqCluster) => {
+    if (!distanceWeight || !inside.length) return cluster.intensityUsd;
+    const dist = Math.abs(cluster.price - mark) / mark;
+    return cluster.intensityUsd * Math.max(0, 1 - dist / band);
+  };
+  return pool.slice().sort((a, b) => {
+    const delta = score(b) - score(a);
+    if (Math.abs(delta) > peak * 1e-9) return delta;
+    return b.intensityUsd - a.intensityUsd || Math.abs(a.price - mark) - Math.abs(b.price - mark);
+  })[0] ?? null;
+}
+
 const EMPTY_CLUSTERS = { long: null, short: null, longTop: [] as LiqCluster[], shortTop: [] as LiqCluster[] };
 
 export function computeLiquidationClusters(input: {
@@ -241,18 +314,23 @@ export function computeLiquidationClusters(input: {
   asOf: number;
   series: readonly (readonly ClusterBar[])[];
   windowMs?: number;
+  /** `legacy` is the flat 50/50 model with no close-out. Production and the default are `cohort`. */
+  model?: "legacy" | "cohort";
 }): { long: LiqCluster | null; short: LiqCluster | null; longTop: LiqCluster[]; shortTop: LiqCluster[] } {
   if (!Number.isFinite(input.mark) || !(input.mark > 0) || !Number.isFinite(input.asOf)) return { ...EMPTY_CLUSTERS, longTop: [], shortTop: [] };
   const windowMs = input.windowMs ?? KEY_LEVEL_WINDOW_MS;
+  const model = input.model ?? "cohort";
   const levels: Level[] = [];
-  for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs));
-  const selected = selectDisplayedLiqLevels(
-    [...rankClusters(levels, "long", input.mark), ...rankClusters(levels, "short", input.mark)],
-    input.mark,
-  );
-  const longTop = selected.filter((row) => row.side === "long");
-  const shortTop = selected.filter((row) => row.side === "short");
-  return { long: longTop[0] ?? null, short: shortTop[0] ?? null, longTop, shortTop };
+  for (const series of input.series) levels.push(...levelsFromSeries(series, input.mark, input.asOf, windowMs, model));
+  const longAll = rankClusters(levels, "long", input.mark);
+  const shortAll = rankClusters(levels, "short", input.mark);
+  const selected = selectDisplayedLiqLevels([...longAll, ...shortAll], input.mark);
+  return {
+    long: pickKeyLevel(longAll, "long", input.mark),
+    short: pickKeyLevel(shortAll, "short", input.mark),
+    longTop: selected.filter((row) => row.side === "long"),
+    shortTop: selected.filter((row) => row.side === "short"),
+  };
 }
 
 export function wallLabel(venue: WallVenue, market: WallMarket): string {
@@ -583,6 +661,12 @@ function parseMaxPain(value: unknown): MaxPainLevel | null {
   return { price, expiry: row.expiry, openInterest, ...(openInterestUsd != null ? { openInterestUsd } : {}), currency: row.currency };
 }
 
+/** Keep a stored key marker when it still passes the display rules. Otherwise use the strongest displayed bin. */
+function headlineLevel(explicit: LiqCluster | null, displayed: readonly LiqCluster[], mark: number): LiqCluster | null {
+  if (explicit && selectDisplayedLiqLevels([explicit], mark).length === 1) return explicit;
+  return displayed[0] ?? null;
+}
+
 export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
@@ -623,7 +707,12 @@ export function parseKeyLevelsSnapshot(value: unknown): KeyLevelsSnapshot | null
     symbol,
     markPrice,
     asOf: row.asOf,
-    clusters: { long: longTop[0] ?? null, short: shortTop[0] ?? null, longTop, shortTop },
+    clusters: {
+      long: headlineLevel(long, longTop, markPrice),
+      short: headlineLevel(short, shortTop, markPrice),
+      longTop,
+      shortTop,
+    },
     maxPain,
     walls,
     venuesFailed,

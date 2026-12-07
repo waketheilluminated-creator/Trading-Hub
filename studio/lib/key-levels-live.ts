@@ -130,10 +130,20 @@ async function firstHost(fetchImpl: FetchLike, hosts: readonly string[], path: s
   return null;
 }
 
-function klineBar(time: number | null, open: number | null, high: number | null, low: number | null, close: number | null, quoteVol: number | null): ClusterBar | null {
+function klineBar(
+  time: number | null,
+  open: number | null,
+  high: number | null,
+  low: number | null,
+  close: number | null,
+  quoteVol: number | null,
+  takerBuyQuote: number | null = null,
+): ClusterBar | null {
   if (time == null || open == null || high == null || low == null || close == null) return null;
   if (!(open > 0) || !(high >= low) || !(close > 0) || !(low > 0)) return null;
-  return { time, open, high, low, close, quoteVol: quoteVol != null && quoteVol > 0 ? quoteVol : 0, oiUsd: null };
+  const vol = quoteVol != null && quoteVol > 0 ? quoteVol : 0;
+  const ratio = vol > 0 && takerBuyQuote != null && takerBuyQuote >= 0 ? takerBuyQuote / vol : null;
+  return { time, open, high, low, close, quoteVol: vol, oiUsd: null, takerBuyRatio: ratio };
 }
 
 export function parseBinanceClusterKlines(payload: unknown): ClusterBar[] {
@@ -141,7 +151,7 @@ export function parseBinanceClusterKlines(payload: unknown): ClusterBar[] {
   const bars: ClusterBar[] = [];
   for (const row of payload) {
     if (!Array.isArray(row)) continue;
-    const next = klineBar(finite(row[0]), finite(row[1]), finite(row[2]), finite(row[3]), finite(row[4]), finite(row[7]));
+    const next = klineBar(finite(row[0]), finite(row[1]), finite(row[2]), finite(row[3]), finite(row[4]), finite(row[7]), finite(row[10]));
     if (next) bars.push(next);
   }
   bars.sort((a, b) => a.time - b.time);
@@ -197,6 +207,34 @@ function attachOi(bars: ClusterBar[], oi: readonly { time: number; oiUsd: number
   const byHour = new Map<number, number>();
   for (const point of oi) byHour.set(Math.floor(point.time / HOUR), point.oiUsd);
   return bars.map((bar) => ({ ...bar, oiUsd: byHour.get(Math.floor(bar.time / HOUR)) ?? null }));
+}
+
+/** OKX taker-volume-contract rows are `[ts, sellVol, buyVol]` in contracts. The ratio is unit-free. */
+export function parseOkxTakerVolume(payload: unknown): { time: number; ratio: number }[] {
+  if (!payload || typeof payload !== "object" || String((payload as { code?: unknown }).code ?? "0") !== "0") return [];
+  const rows = (payload as { data?: unknown }).data;
+  if (!Array.isArray(rows)) return [];
+  const out: { time: number; ratio: number }[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row)) continue;
+    const time = finite(row[0]);
+    const sell = finite(row[1]);
+    const buy = finite(row[2]);
+    if (time == null || sell == null || buy == null || sell < 0 || buy < 0 || sell + buy <= 0) continue;
+    out.push({ time, ratio: buy / (buy + sell) });
+  }
+  return out;
+}
+
+export function attachTakerRatio(bars: ClusterBar[], ratios: readonly { time: number; ratio: number }[]): ClusterBar[] {
+  const byHour = new Map<number, number>();
+  for (const point of ratios) {
+    if (Number.isFinite(point.ratio) && point.ratio >= 0 && point.ratio <= 1) byHour.set(Math.floor(point.time / HOUR), point.ratio);
+  }
+  return bars.map((bar) => {
+    const ratio = byHour.get(Math.floor(bar.time / HOUR));
+    return ratio == null ? bar : { ...bar, takerBuyRatio: ratio };
+  });
 }
 
 export function binanceFuturesDepthPath(symbol: string): string {
@@ -595,6 +633,7 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     binanceOi,
     okxCandles,
     okxOi,
+    okxTaker,
     binanceFuturesDepth,
     binanceSpotDepth,
     okxSwapBook,
@@ -613,6 +652,7 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
     firstHost(fetchImpl, BINANCE_FAPI_HOSTS, `/futures/data/openInterestHist?symbol=${symbol}&period=1h&limit=${BARS}`, timeoutMs),
     readJson(fetchImpl, `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(swap)}&bar=1H&limit=${BARS}`, timeoutMs),
     readJson(fetchImpl, `https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=${encodeURIComponent(swap)}&period=1H`, timeoutMs),
+    readJson(fetchImpl, `https://www.okx.com/api/v5/rubik/stat/taker-volume-contract?instId=${encodeURIComponent(swap)}&period=1H`, timeoutMs),
     firstHost(fetchImpl, BINANCE_FAPI_HOSTS, binanceFuturesDepthPath(symbol), timeoutMs),
     firstHost(fetchImpl, BINANCE_SPOT_HOSTS, binanceSpotDepthPath(symbol), timeoutMs),
     loadOkxBook(fetchImpl, swap, timeoutMs),
@@ -628,7 +668,8 @@ async function loadUncached(symbol: string, deps: KeyLevelsDeps, now: number): P
   ]);
 
   const binanceBars = attachOi(parseBinanceClusterKlines(binanceKlines), parseBinanceOiHist(binanceOi));
-  const okxBars = okxCandles.status === 200 ? attachOi(parseOkxClusterCandles(okxCandles.body), parseOkxOiHist(okxOi.body)) : [];
+  const okxParsed = okxCandles.status === 200 ? attachOi(parseOkxClusterCandles(okxCandles.body), parseOkxOiHist(okxOi.body)) : [];
+  const okxBars = okxTaker.status === 200 ? attachTakerRatio(okxParsed, parseOkxTakerVolume(okxTaker.body)) : okxParsed;
   const barClose = binanceBars.at(-1)?.close ?? okxBars.at(-1)?.close ?? Number.NaN;
   const markPrice = ticker != null && ticker > 0 ? ticker : barClose;
   if (!(markPrice > 0)) return null;
