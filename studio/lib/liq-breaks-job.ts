@@ -8,7 +8,7 @@ import { isApnsToken } from "./push/input.ts";
 import type { EnvSource } from "./push/register.ts";
 import type { PushWatchStore, WatchedToken } from "./push/store.ts";
 import { parseWatchedSymbols } from "./push/touch.ts";
-import { candlesFromKlines, clustersFromKeyLevels, parseBreakSymbols, parseLookbackMinutes, planSymbolMinute, type PlannedPush } from "./liq-breaks.ts";
+import { candlesFromKlines, clustersFromKeyLevels, parseBreakSymbols, parseLookbackMinutes, parsePushMinUsd, planSymbolMinute, type PlannedPush } from "./liq-breaks.ts";
 import { sameLiqLevel } from "./mobile/liq-cluster-alerts.ts";
 import type { LiqBreakStore } from "./liq-breaks-store.ts";
 
@@ -113,6 +113,7 @@ export async function runLiqBreakJob(input: {
       markPrice: markPrice(levelsBody, candles[candles.length - 1]?.close ?? 0),
       log: breakSymbols.includes(symbol),
       push: canPush,
+      pushMinUsd: parsePushMinUsd(input.source.LIQ_PUSH_MIN_USD),
     });
     if (planned.snapshot) {
       try {

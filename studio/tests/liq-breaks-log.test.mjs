@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { mergeSeenLiqLevels, evaluateLiqClusterAlerts } from "../lib/mobile/liq-cluster-alerts.ts";
-import { DEFAULT_BREAK_SYMBOLS, parseBreakSymbols, parseLookbackMinutes, planSymbolMinute } from "../lib/liq-breaks.ts";
+import { DEFAULT_BREAK_SYMBOLS, clustersFromKeyLevels, parseBreakSymbols, parseLookbackMinutes, parsePushMinUsd, planSymbolMinute } from "../lib/liq-breaks.ts";
 import { handleLiqPush } from "../lib/push/watch.ts";
 
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -136,6 +136,71 @@ function post() {
 
 const level = (price, side, intensityUsd = 1000) => ({ price, side, intensityUsd });
 
+test("the snapshot keeps every chart liquidation level, capped and deduped", () => {
+  const longTop = [];
+  for (let i = 1; i <= 40; i += 1) longTop.push({ side: "long", price: 100 * (1 - 0.0025 * i), intensityUsd: 1_000 + i });
+  longTop.push({ side: "long", price: 99.75, intensityUsd: 10 });
+  longTop.push({ side: "long", price: 50, intensityUsd: 9e9 });
+  const shortTop = [];
+  for (let i = 1; i <= 40; i += 1) shortTop.push({ side: "short", price: 100 * (1 + 0.0025 * i), intensityUsd: 2_000 + i });
+  const selected = clustersFromKeyLevels({
+    markPrice: 100,
+    clusters: {
+      long: { side: "long", price: 97, intensityUsd: 5_000 },
+      short: { side: "short", price: 103, intensityUsd: 6_000 },
+      longTop,
+      shortTop,
+    },
+  });
+  assert.equal(selected.length, 60);
+  assert.equal(selected.some((row) => row.price === 50), false);
+  assert.equal(selected.some((row) => row.side === "long" && row.price === 99.75 && row.intensityUsd === 10), false);
+  assert.ok(selected.some((row) => row.side === "long" && Math.abs(row.price - 99.75) < 0.02 && row.intensityUsd === 1001));
+  assert.equal(clustersFromKeyLevels({ markPrice: 100, clusters: { long: null, short: null } }).length, 0);
+});
+
+test("a level under the push floor is logged once and is not pushed", () => {
+  assert.equal(parsePushMinUsd(undefined), null);
+  assert.equal(parsePushMinUsd("nope"), null);
+  assert.equal(parsePushMinUsd("0"), 0);
+  assert.equal(parsePushMinUsd("1000000"), 1_000_000);
+  const now = (BASE + 60) * 1000;
+  const current = [
+    level(100, "long", 1),
+    level(102, "long", 2),
+    level(104, "long", 3),
+    level(106, "long", 100),
+  ];
+  const candles = [
+    { time: BASE, open: 90, high: 90, low: 90, close: 90 },
+    { time: BASE + 60, open: 90, high: 110, low: 90, close: 110 },
+  ];
+  const input = {
+    symbol: "BTCUSDT",
+    candles,
+    current,
+    prior: [],
+    nowMs: now,
+    lookbackMinutes: 15,
+    firedPrices: [],
+    markPrice: 108,
+    log: true,
+    push: true,
+  };
+  const dynamic = planSymbolMinute(input);
+  assert.deepEqual(dynamic.breaks.map((row) => row.levelPrice).sort((a, b) => a - b), [100, 102, 104, 106]);
+  assert.deepEqual(dynamic.pushes.map((row) => row.price).sort((a, b) => a - b), [102, 104, 106]);
+  assert.equal(dynamic.snapshot.clusters.length, 4);
+  const again = planSymbolMinute({ ...input, firedPrices: dynamic.pushes.map((row) => row.price) });
+  assert.equal(again.breaks.length, 4);
+  assert.equal(again.pushes.length, 0);
+  const absolute = planSymbolMinute({ ...input, pushMinUsd: 50 });
+  assert.equal(absolute.breaks.length, 4);
+  assert.deepEqual(absolute.pushes.map((row) => row.price), [106]);
+  const all = planSymbolMinute({ ...input, pushMinUsd: 0 });
+  assert.equal(all.pushes.length, 4);
+});
+
 test("break symbols default to BTC, PENGU, and ANT and the lookback defaults to 15", () => {
   assert.deepEqual(DEFAULT_BREAK_SYMBOLS, ["BTCUSDT", "PENGUUSDT", "ANTUSDT"]);
   assert.deepEqual(parseBreakSymbols(undefined), ["BTCUSDT", "PENGUUSDT", "ANTUSDT"]);
@@ -151,6 +216,7 @@ test("the minute job snapshots the union and logs the three default break symbol
   const breaks = memoryBreaks();
   const store = watchStore();
   const net = market({
+    markPrice: 105,
     clusters: () => ({ long: null, short: { side: "short", price: 110, intensityUsd: 5 }, longTop: [], shortTop: [] }),
     candles: () => [bar(BASE, 100), bar(now, 112, 112, 100)],
   });
@@ -175,6 +241,7 @@ test("LIQ_BREAK_SYMBOLS selects the break list without changing the push default
   const now = BASE + 60;
   const breaks = memoryBreaks();
   const net = market({
+    markPrice: 95,
     clusters: (symbol) => ({
       long: symbol === "SOLUSDT" ? { side: "long", price: 90, intensityUsd: 4 } : null,
       short: null,
@@ -202,8 +269,8 @@ test("a close cross logs one row, the same candle does not log or push again, an
   const breaks = memoryBreaks();
   const store = watchStore();
   const candles = () => [bar(BASE, 90), bar(first, 110, 110, 90)];
-  const clusters = () => ({ long: { side: "long", price: 100, intensityUsd: 7 }, short: { side: "short", price: 130, intensityUsd: 9 }, longTop: [], shortTop: [] });
-  const net = () => market({ clusters, candles });
+  const clusters = () => ({ long: { side: "long", price: 100, intensityUsd: 7 }, short: null, longTop: [], shortTop: [] });
+  const net = () => market({ markPrice: 108, clusters, candles });
   const firstNet = net();
   const response = await handleLiqPush(post(), {
     source: env({ LIQ_BREAK_SYMBOLS: "BTCUSDT" }),

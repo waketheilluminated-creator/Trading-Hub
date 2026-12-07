@@ -105,6 +105,7 @@ body.side-panel-resizing .chart-canvas { pointer-events:none; }
 .chart-alert-button:hover { color:var(--ink); background:var(--panel-2); }
 .chart-stage { min-width:0; position:relative; min-height:0; background:#0b1017; }
 .chart-canvas { position:absolute; inset:0; z-index:1; cursor:inherit; }
+.th-price-axis, .th-price-axis * { touch-action: none; }
 .liq-breaks-host { position:relative; display:inline-flex; }
 .liq-breaks { position:absolute; z-index:8; top:40px; left:0; width:280px; max-height:min(320px, 50vh); overflow:auto; border:1px solid #3c4b60; border-radius:6px; background:rgba(11,16,23,.96); color:#d5dce6; padding:6px 8px; }
 .liq-breaks header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
