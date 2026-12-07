@@ -7,6 +7,7 @@ import {
   KEY_LEVEL_LEVERAGE_TIERS,
   KEY_LEVEL_MAINT_MARGIN,
   KEY_LEVEL_MAX_DISTANCE,
+  KEY_LEVEL_RESERVE_DISTANCE,
   KEY_LEVEL_WALL_BAND,
   KEY_LEVEL_WALL_BUCKET_PCT,
   KEY_LEVEL_WALLS_PER_SIDE,
@@ -179,6 +180,7 @@ test("Binance klines and OKX taker volume become a buy ratio on the bar", () => 
 test("24h clusters use 0.5% bins, the H2 leverage mix, and ignore bars outside the window", () => {
   assert.equal(KEY_LEVEL_BIN_PCT, 0.5);
   assert.equal(KEY_LEVEL_MAX_DISTANCE, 0.08);
+  assert.equal(KEY_LEVEL_RESERVE_DISTANCE, 0.12);
   assert.equal(KEY_LEVEL_WINDOW_MS, 24 * HOUR);
   assert.equal(KEY_LEVEL_MAINT_MARGIN, REPLAY_MAINT_MARGIN);
   assert.deepEqual(KEY_LEVEL_LEVERAGE_TIERS, REPLAY_LEVERAGE_TIERS);
@@ -237,7 +239,12 @@ test("a price path that already traded through a liquidation removes that level"
       bar(1, { quoteVol: 0, oiUsd: 2000, close: 100, low: 96, high: 100 }),
     ]],
   });
-  assert.equal(clusters.long, null);
+  // 25x/50x/100x longs at 96.5/98.5/99.5 already traded through (path low 96).
+  // The 10x long at 90.5 (9.5%) is the only remaining long; keep it in the 12% reserve.
+  assert.ok(clusters.long);
+  assert.ok(Math.abs(clusters.long.price - longLiqPrice(100, 10)) < 1e-6);
+  assert.equal(clusters.longTop.length, 1);
+  assert.ok(clusters.longTop.every((row) => Math.abs(row.price - longLiqPrice(100, 25)) > 1));
   assert.ok(Math.abs(clusters.shortTop[0].price - shortLiqPrice(100, 25)) < 1e-6);
   assert.ok(Math.abs(clusters.short.price - shortLiqPrice(100, 50)) < 1e-6);
 });
@@ -286,6 +293,79 @@ test("displayed liquidation levels share one cap, one distance, and one dedupe",
   assert.equal(selected.some((row) => Math.abs(row.price - farthest) < 0.01), false);
   assert.ok(selected.some((row) => Math.abs(row.price - mark * 0.9975) < 0.01));
   assert.equal(selectDisplayedLiqLevels(packed, 0).length, 0);
+});
+
+test("the strongest short just past 8% is kept when that side would otherwise be empty", () => {
+  const mark = 115.33;
+  const near = (side, price, intensityUsd) => ({ side, price, intensityUsd, lo: price - 0.1, hi: price + 0.1 });
+  const longs = [
+    near("long", 111.0616, 490308.08731221687),
+    near("long", 112.93495, 366529.00243726437),
+    near("long", 113.65895, 347265.3813901678),
+    near("long", 111.63175, 55616.15586589396),
+  ];
+  const shorts = [
+    near("short", 124.5608, 481141.05795654655),
+    near("short", 125.20025, 36565.39114744075),
+  ];
+  assert.ok((124.5608 - mark) / mark > 0.08);
+  assert.ok((124.5608 - mark) / mark < 0.12);
+  assert.ok((125.20025 - mark) / mark < 0.12);
+  const selected = selectDisplayedLiqLevels([...longs, ...shorts], mark);
+  const keptShorts = selected.filter((row) => row.side === "short");
+  assert.equal(keptShorts.length, 1);
+  assert.equal(keptShorts[0].price, 124.5608);
+  assert.equal(keptShorts[0].intensityUsd, 481141.05795654655);
+  assert.equal(selected.filter((row) => row.side === "long").length, 4);
+});
+
+test("a farther reserve level is not added when the side already has an in-window cluster", () => {
+  const mark = 100;
+  const near = (side, price, intensityUsd) => ({ side, price, intensityUsd, lo: price - 0.1, hi: price + 0.1 });
+  const selected = selectDisplayedLiqLevels([
+    near("long", 96, 10),
+    near("long", 89, 1000),
+    near("short", 104, 10),
+    near("short", 111, 1000),
+    near("short", 113.5, 50),
+  ], mark);
+  assert.deepEqual(selected.map((row) => [row.side, row.price, row.intensityUsd]), [
+    ["long", 96, 10],
+    ["short", 104, 10],
+  ]);
+});
+
+test("a stronger cluster outside 8% does not steal the key level when an in-window cluster exists", () => {
+  const cluster = (price, intensityUsd) => ({ side: "short", price, intensityUsd, lo: price - 0.2, hi: price + 0.2 });
+  const rows = [
+    cluster(111, 1000),
+    cluster(106, 100),
+    cluster(102.5, 70),
+    cluster(101.2, 60),
+  ];
+  assert.equal(pickKeyLevel(rows, "short", 100).price, 101.2);
+  assert.equal(pickKeyLevel([cluster(111, 1000)], "short", 100).price, 111);
+  assert.equal(pickKeyLevel([cluster(113.5, 1000)], "short", 100), null);
+});
+
+test("the model still builds a short just past 8% when closer shorts have already traded through", () => {
+  const mark = 115.33;
+  const shortPrice = 124.5608;
+  const entry = shortPrice / (1 + 1 / 10 - KEY_LEVEL_MAINT_MARGIN);
+  assert.ok(Math.abs(shortLiqPrice(entry, 10) - shortPrice) < 1e-6);
+  const clusters = computeLiquidationClusters({
+    mark,
+    asOf: AS_OF,
+    series: [[
+      bar(3, { oiUsd: 1000, close: mark, low: mark, high: mark }),
+      bar(2, { quoteVol: 1e6, oiUsd: 2000, close: entry, low: entry, high: entry }),
+      bar(1, { quoteVol: 0, oiUsd: 2000, close: mark, low: mark, high: 124.0 }),
+    ]],
+  });
+  assert.equal(clusters.shortTop.length, 1);
+  assert.ok(Math.abs(clusters.shortTop[0].price - shortPrice) < 0.05);
+  assert.ok(clusters.short);
+  assert.ok(Math.abs(clusters.short.price - shortPrice) < 0.05);
 });
 
 test("the studio ladder lists every displayed liquidation bin", () => {

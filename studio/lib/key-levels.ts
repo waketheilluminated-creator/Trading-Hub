@@ -6,8 +6,15 @@ import { computeMaxPain, isOptionsCurrency, parseDeribitInstrument, type Options
 
 export const KEY_LEVEL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const KEY_LEVEL_BIN_PCT = 0.5;
-/** 24h key-level map. The 10x wing is about 9.5% from entry, outside this window. */
+/** 24h key-level map dense ladder. The 10x wing is about 9.5% from entry, outside this window. */
 export const KEY_LEVEL_MAX_DISTANCE = 0.08;
+/**
+ * Raw bins are built out to this band so a side whose only material level sits
+ * just past 8% is not erased when the mark ticks. The dense ladder stays at 8%.
+ * A reserve level is displayed, and can be the key, only when that side has no
+ * in-window cluster. 12% covers the 10x wing (~9.5%) without widening every chart.
+ */
+export const KEY_LEVEL_RESERVE_DISTANCE = 0.12;
 /**
  * CoinGlass key-level ranges step from ±1% to ±8%. ±3% leaves out the PENGU
  * short that sits near 5.8% on every read so far. ±6% is the narrowest of those
@@ -25,7 +32,9 @@ export const KEY_LEVEL_WALLS_PER_SIDE = 2;
  * 0.5% bins inside ±8% are at most 32 levels. 60 bounds the payload if the bin
  * width changes. When the cap binds, levels farthest from the mark are dropped.
  * A level is displayed only when its intensity is positive, it is on the correct
- * side of the mark, and it is within KEY_LEVEL_MAX_DISTANCE (8%).
+ * side of the mark, and it is within KEY_LEVEL_MAX_DISTANCE (8%), except that if
+ * a side would be empty the strongest cluster within KEY_LEVEL_RESERVE_DISTANCE
+ * (12%) is kept.
  */
 export const LIQ_DISPLAY_LEVEL_CAP = 60;
 /** Hostile or oversized key-levels arrays are cut here, then the display selector caps them at 60. */
@@ -52,7 +61,7 @@ export const KEY_LEVELS_METHOD =
   "That notional is split long/short by the bar's taker-buy share, clamped to 20–80%, or 50/50 when the venue does not publish taker volume. " +
   "It is spread across leverage 10/25/50/100x at weights 0.30/0.30/0.25/0.15 with 0.5% maintenance margin. " +
   "When open interest falls, every still-open level from that venue is scaled by the fraction of open interest that remains. " +
-  "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 8% from the mark, are dropped. " +
+  "Long liquidation = entry × (1 − 1/L + 0.005), short = entry × (1 + 1/L − 0.005). Levels already traded, and levels more than 12% from the mark, are dropped. Levels between 8% and 12% are kept only when that side has no cluster inside 8%. " +
   "Surviving notional is summed in arithmetic bins of 0.5% of mark, anchored at 0. Every remaining bin is shown, up to 60 levels, keeping those closest to the mark when the cap binds. Prices within 0.2% on the same side collapse to the stronger bin. " +
   "The key level on each side is the strongest cluster within 6% of the mark that is at least half that side's peak, weighted toward the nearer cluster; otherwise it is the peak. Its price is the intensity-weighted average. " +
   "Intensity is a model estimate, not an exchange-reported amount. " +
@@ -209,10 +218,10 @@ function levelsFromSeries(bars: readonly ClusterBar[], mark: number, asOf: numbe
       const shortUsd = opened * (1 - share) * tier.weight;
       const longPrice = bar.close * (1 - 1 / tier.lev + KEY_LEVEL_MAINT_MARGIN);
       const shortPrice = bar.close * (1 + 1 / tier.lev - KEY_LEVEL_MAINT_MARGIN);
-      if (longUsd > 0 && pathMin > longPrice && longPrice < mark && longPrice > 0 && (mark - longPrice) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+      if (longUsd > 0 && pathMin > longPrice && longPrice < mark && longPrice > 0 && (mark - longPrice) / mark <= KEY_LEVEL_RESERVE_DISTANCE) {
         levels.push({ side: "long", price: longPrice, usd: longUsd });
       }
-      if (shortUsd > 0 && pathMax < shortPrice && shortPrice > mark && (shortPrice - mark) / mark <= KEY_LEVEL_MAX_DISTANCE) {
+      if (shortUsd > 0 && pathMax < shortPrice && shortPrice > mark && (shortPrice - mark) / mark <= KEY_LEVEL_RESERVE_DISTANCE) {
         levels.push({ side: "short", price: shortPrice, usd: shortUsd });
       }
     }
@@ -231,18 +240,29 @@ export function selectDisplayedLiqLevels<T extends { side: "long" | "short"; pri
 ): T[] {
   if (!(mark > 0) || !Number.isFinite(mark)) return [];
   const kept: T[] = [];
+  const usable: T[] = [];
   for (const level of levels) {
     if (level.side !== "long" && level.side !== "short") continue;
     if (!(level.price > 0) || !Number.isFinite(level.price) || !(level.intensityUsd > 0) || !Number.isFinite(level.intensityUsd)) continue;
     if (level.side === "long" && !(level.price < mark)) continue;
     if (level.side === "short" && !(level.price > mark)) continue;
-    if (Math.abs(level.price - mark) / mark > KEY_LEVEL_MAX_DISTANCE) continue;
+    const distance = Math.abs(level.price - mark) / mark;
+    if (distance > KEY_LEVEL_RESERVE_DISTANCE) continue;
+    usable.push(level);
+    if (distance > KEY_LEVEL_MAX_DISTANCE) continue;
     const match = kept.findIndex((item) => item.side === level.side && sameLiqLevel(item.price, level.price));
     if (match < 0) {
       kept.push(level);
       continue;
     }
     if (level.intensityUsd > kept[match].intensityUsd) kept[match] = level;
+  }
+  for (const side of ["long", "short"] as const) {
+    if (kept.some((level) => level.side === side)) continue;
+    const reserve = usable
+      .filter((level) => level.side === side && Math.abs(level.price - mark) / mark > KEY_LEVEL_MAX_DISTANCE)
+      .sort((a, b) => (b.intensityUsd - a.intensityUsd) || (Math.abs(a.price - mark) - Math.abs(b.price - mark)));
+    if (reserve[0]) kept.push(reserve[0]);
   }
   if (kept.length > LIQ_DISPLAY_LEVEL_CAP) {
     kept.sort((a, b) => Math.abs(a.price - mark) - Math.abs(b.price - mark) || b.intensityUsd - a.intensityUsd);
@@ -292,9 +312,13 @@ export function pickKeyLevel(
   const distanceWeight = options?.distanceWeight ?? true;
   const same = clusters.filter((cluster) => cluster.side === side && cluster.intensityUsd > 0 && cluster.price > 0 && Number.isFinite(cluster.price));
   if (!same.length || !(band > 0)) return null;
-  const peak = Math.max(...same.map((cluster) => cluster.intensityUsd));
-  const inside = same.filter((cluster) => Math.abs(cluster.price - mark) / mark <= band && cluster.intensityUsd >= floor * peak);
-  const pool = inside.length ? inside : [same.slice().sort((a, b) => b.intensityUsd - a.intensityUsd)[0]];
+  const inWindow = same.filter((cluster) => Math.abs(cluster.price - mark) / mark <= KEY_LEVEL_MAX_DISTANCE);
+  const reserve = same.filter((cluster) => Math.abs(cluster.price - mark) / mark <= KEY_LEVEL_RESERVE_DISTANCE);
+  const material = inWindow.length ? inWindow : reserve;
+  if (!material.length) return null;
+  const peak = Math.max(...material.map((cluster) => cluster.intensityUsd));
+  const inside = material.filter((cluster) => Math.abs(cluster.price - mark) / mark <= band && cluster.intensityUsd >= floor * peak);
+  const pool = inside.length ? inside : [material.slice().sort((a, b) => b.intensityUsd - a.intensityUsd)[0]];
   const score = (cluster: LiqCluster) => {
     if (!distanceWeight || !inside.length) return cluster.intensityUsd;
     const dist = Math.abs(cluster.price - mark) / mark;
