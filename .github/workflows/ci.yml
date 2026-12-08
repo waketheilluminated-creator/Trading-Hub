@@ -50,7 +50,8 @@ jobs:
           python -m pytest tools/liq-estimator/tests/test_h2.py -v
 
   mobile-touch-e2e:
-    runs-on: ubuntu-latest
+    # Playwright 1.59.1 has no Chromium build for ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
