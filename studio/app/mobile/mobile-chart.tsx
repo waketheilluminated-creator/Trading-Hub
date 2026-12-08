@@ -25,7 +25,21 @@ import { LIQ_HEATMAP_POLL_MS, loadLiqHeatmapBands, requestLiqRefresh, type LiqBa
 import { LiqHeatmapPrimitive } from "@/lib/liq-heatmap-primitive.ts";
 import { inferTickFromCandles, precisionFromTick, priceFormatForTick } from "@/lib/price-precision.ts";
 import { applyDocumentColorScheme, currentDocumentTheme, readStoredTheme, subscribeTheme, type ThemeName } from "@/lib/theme.ts";
-import { formatMobileAxisTime, mobileChartTitle, mobileLiqToggleState, mobileThemeFromScheme, readMobileToolbarOpen, writeMobileToolbarOpen } from "@/lib/mobile/chrome.ts";
+import { formatMobileAxisTime, mobileChartTitle, mobileCoinBadge, mobileLiqToggleState, mobileThemeFromScheme, readMobileToolbarOpen, writeMobileToolbarOpen } from "@/lib/mobile/chrome.ts";
+import {
+  DEFAULT_MOBILE_SYMBOLS,
+  addFavorite,
+  isMobileSymbol,
+  moveFavorite,
+  pushRecent,
+  readLastSymbol,
+  readMobileSymbols,
+  readRecent,
+  removeFavorite,
+  writeLastSymbol,
+  writeMobileSymbols,
+  writeRecent,
+} from "@/lib/mobile/watchlist.ts";
 import {
   MOBILE_KEY_LEVEL_DEFAULTS,
   mobileKeyLevelLines,
@@ -113,9 +127,9 @@ import {
   type GlobalAlert,
 } from "@/lib/mobile/alerts.ts";
 import { AlertsPanel } from "./alerts-panel.tsx";
+import { MobileSymbolSheet } from "./symbol-sheet.tsx";
 import type { ChartInterval, MarketCandle, MarketVenue } from "@/lib/market-venues.ts";
 
-const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "PYTHUSDT", "ZECUSDT"] as const;
 const INTERVALS: { id: ChartInterval; label: string }[] = [
   { id: "1", label: "1m" },
   { id: "5", label: "5m" },
@@ -361,6 +375,8 @@ export function MobileChart() {
   const liqRef = useRef<LiqHeatmapPrimitive | null>(null);
   const drawRef = useRef<MobileDrawingPrimitive | null>(null);
   const symbolRef = useRef("BTCUSDT");
+  const longTimerRef = useRef<number | null>(null);
+  const longFiredRef = useRef(false);
   const intervalRef = useRef<ChartInterval>("30");
   const venueRef = useRef<MarketVenue>("binance");
   const toolRef = useRef<MobileTool>("select");
@@ -396,6 +412,11 @@ export function MobileChart() {
   const idRef = useRef(1);
 
   const [symbol, setSymbol] = useState("BTCUSDT");
+  const [watchlist, replaceSymbols] = useState<string[]>(() => [...DEFAULT_MOBILE_SYMBOLS]);
+  const [recentSymbols, setRecentSymbols] = useState<string[]>([]);
+  const [symbolReady, setSymbolReady] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editSymbols, setEditSymbols] = useState(false);
   const [interval, setInterval] = useState<ChartInterval>("30");
   const [candles, setCandles] = useState<MarketCandle[]>([]);
   const [status, setStatus] = useState<FeedStatus>("loading");
@@ -1113,6 +1134,34 @@ export function MobileChart() {
   }, [tool]);
 
   useEffect(() => {
+    const nextList = readMobileSymbols(window.localStorage);
+    const nextSymbol = readLastSymbol(window.localStorage);
+    replaceSymbols(nextList);
+    setRecentSymbols(readRecent(window.localStorage));
+    if (nextSymbol !== symbolRef.current) {
+      symbolRef.current = nextSymbol;
+      setSymbol(nextSymbol);
+    }
+    setSymbolReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!symbolReady) return;
+    writeMobileSymbols(window.localStorage, watchlist);
+  }, [symbolReady, watchlist]);
+
+  useEffect(() => {
+    if (!symbolReady) return;
+    writeLastSymbol(window.localStorage, symbol);
+  }, [symbolReady, symbol]);
+
+  useEffect(() => {
+    if (!symbolReady) return;
+    writeRecent(window.localStorage, recentSymbols);
+  }, [symbolReady, recentSymbols]);
+
+  useEffect(() => {
+    if (!symbolReady) return;
     let live = true;
     const controller = new AbortController();
     fetchCandles(symbol, interval, 300, controller.signal).then((result) => {
@@ -1140,13 +1189,14 @@ export function MobileChart() {
       }).catch(() => { if (live) setStatus("error"); });
     }, 15_000);
     return () => { live = false; controller.abort(); window.clearInterval(poll); };
-  }, [symbol, interval, paintReplace, paintTick]);
+  }, [symbol, interval, paintReplace, paintTick, symbolReady]);
 
   useEffect(() => {
+    if (!symbolReady) return;
     let live = true;
     void reloadZones(symbol).catch(() => { if (live) setLiqNotice("No liquidation zones"); });
     return () => { live = false; };
-  }, [symbol]);
+  }, [symbol, symbolReady]);
 
   useEffect(() => {
     if (!showLiq) return;
@@ -1473,6 +1523,41 @@ export function MobileChart() {
     });
   }
 
+  const symbolChoices = useMemo(() => {
+    const seen = new Set<string>();
+    const choices: string[] = [];
+    const pushChoice = (value: string) => {
+      if (!isMobileSymbol(value) || seen.has(value)) return;
+      seen.add(value);
+      choices.push(value);
+    };
+    for (const item of watchlist) pushChoice(item);
+    pushChoice(symbol);
+    for (const alert of book.alerts) pushChoice(alert.symbol);
+    return choices;
+  }, [book.alerts, symbol, watchlist]);
+
+  function armSymbolPress() {
+    longFiredRef.current = false;
+    if (longTimerRef.current) window.clearTimeout(longTimerRef.current);
+    longTimerRef.current = window.setTimeout(() => {
+      longFiredRef.current = true;
+      setEditSymbols((value) => !value);
+      setSheetOpen(true);
+    }, 500);
+  }
+
+  function cancelSymbolPress() {
+    if (longTimerRef.current) window.clearTimeout(longTimerRef.current);
+    longTimerRef.current = null;
+  }
+
+  function chooseSymbol(next: string) {
+    setRecentSymbols((current) => pushRecent(current, next));
+    switchMarket(next, interval);
+    setSheetOpen(false);
+  }
+
   function patchSelected(update: (drawing: MobileDrawing) => MobileDrawing | null) {
     if (!selectedId) return;
     const next = drawings.flatMap((drawing) => {
@@ -1498,10 +1583,10 @@ export function MobileChart() {
     <div className="m-app" data-mobile-page="chart">
       <header className="m-head">
         <div className="m-head-top">
-          <span className="m-coin" aria-hidden="true">₿</span>
-          <div className="m-title" aria-label={`${symbol} symbol`}>
+          <button type="button" className="m-coin" aria-label="Search symbols" onClick={() => setSheetOpen(true)}>{mobileCoinBadge(symbol)}</button>
+          <button type="button" className="m-title" aria-label={`${symbol} symbol`} onClick={() => setSheetOpen(true)}>
             <strong>{mobileChartTitle(symbol)}</strong>
-          </div>
+          </button>
           <span className={`live-dot ${status === "loading" ? "" : status}`} data-feed={status} aria-label={status === "online" ? "Live" : status} />
           <span className="m-quote" aria-label="Quote currency USDT">USDT</span>
         </div>
@@ -1576,7 +1661,7 @@ export function MobileChart() {
             book={book}
             symbols={book.alerts.map((alert) => alert.symbol)}
             intervals={INTERVALS}
-            symbolChoices={SYMBOLS}
+            symbolChoices={symbolChoices}
             filterSymbol={alertSymbol}
             segment={alertSegment}
             settingsOpen={settingsOpen}
@@ -1604,9 +1689,37 @@ export function MobileChart() {
       </div>
 
       {tab === "chart" && <div className="m-controls">
-        <div className="m-scroll" role="group" aria-label="Symbols">
-          {SYMBOLS.map((item) => (
-            <button key={item} type="button" className={`m-chip ${item === symbol ? "is-on" : ""}`} aria-label={`Symbol ${item}`} aria-pressed={item === symbol} onClick={() => switchMarket(item, interval)}>{item}</button>
+        <div className="m-scroll" role="group" aria-label="Symbols" data-edit={editSymbols ? "true" : "false"}>
+          <button type="button" className="m-chip m-chip-search" aria-label="Search symbols" onClick={() => setSheetOpen(true)}>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="4.2" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M11.2 11.2 15 15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          </button>
+          {watchlist.map((item) => (
+            <span key={item} className="m-chip-wrap">
+              {editSymbols && (
+                <button type="button" className="m-chip-remove" aria-label={`Remove ${item} from watchlist`} onClick={() => replaceSymbols((current) => removeFavorite(current, item))}>
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`m-chip ${item === symbol ? "is-on" : ""}`}
+                aria-label={`Symbol ${item}`}
+                aria-pressed={item === symbol}
+                onPointerDown={armSymbolPress}
+                onPointerUp={cancelSymbolPress}
+                onPointerCancel={cancelSymbolPress}
+                onClick={() => {
+                  if (longFiredRef.current) {
+                    longFiredRef.current = false;
+                    return;
+                  }
+                  switchMarket(item, interval);
+                }}
+              >{item}</button>
+            </span>
           ))}
         </div>
         <div className="m-scroll" role="group" aria-label="Timeframe">
@@ -1638,6 +1751,18 @@ export function MobileChart() {
           {unread > 0 ? <span className="m-tab-count" data-unread={unread}>{unread}</span> : null}
         </button>
       </nav>
+      <MobileSymbolSheet
+        open={sheetOpen}
+        editing={editSymbols}
+        watchlist={watchlist}
+        recent={recentSymbols}
+        onClose={() => setSheetOpen(false)}
+        onToggleEdit={() => setEditSymbols((value) => !value)}
+        onSelect={chooseSymbol}
+        onToggleFavorite={(next) => replaceSymbols((current) => (current.includes(next) ? removeFavorite(current, next) : addFavorite(current, next)))}
+        onRemove={(next) => replaceSymbols((current) => removeFavorite(current, next))}
+        onMove={(index, delta) => replaceSymbols((current) => moveFavorite(current, index, delta))}
+      />
     </div>
   );
 }

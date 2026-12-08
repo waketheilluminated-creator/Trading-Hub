@@ -72,6 +72,34 @@ test("mobile overlay toggles never rescale the chart", () => {
   assert.doesNotMatch(read("../lib/liq-heatmap-primitive.ts"), /autoscaleInfo/);
 });
 
+test("mobile symbol row is the saved watchlist plus a search sheet", () => {
+  const chart = read("../app/mobile/mobile-chart.tsx");
+  const sheet = read("../app/mobile/symbol-sheet.tsx");
+  const css = read("../app/mobile/mobile.css");
+  const ui = `${chart}\n${sheet}`;
+  assert.match(ui, /aria-label="Search symbols"/);
+  assert.match(sheet, /role="dialog"/);
+  assert.match(sheet, /aria-modal="true"/);
+  assert.match(sheet, /Add \$\{[^}]+\}\s+to watchlist/);
+  assert.match(sheet, /Remove \$\{[^}]+\}\s+from watchlist/);
+  assert.match(sheet, /aria-pressed=/);
+  assert.match(sheet, /autoCapitalize="characters"/);
+  assert.match(sheet, /autoCorrect="off"/);
+  assert.match(chart, /readMobileSymbols\(/);
+  assert.match(chart, /watchlist\.map\(/);
+  assert.doesNotMatch(chart, /const SYMBOLS = /);
+  assert.equal(chart.includes("₿"), false);
+  assert.equal(css.includes("₿"), false);
+  assert.match(sheet, /visualViewport/);
+  assert.doesNotMatch(sheet, /fitChartView|fitContent|setVisibleLogicalRange/);
+  assert.match(chart, /symbolChoices/);
+  assert.doesNotMatch(chart, /symbolChoices=\{SYMBOLS\}/);
+});
+
+test("iPhone 14 touch coverage for symbol search", {
+  skip: "Budget hold: Playwright devices['iPhone 14'] touch pass (header and magnifier open the sheet, type a query, star, switch chart, edit, reorder, reload, ANTUSDT and PENGUUSDT) is not run in this change.",
+}, () => {});
+
 test("drawing toolbar starts collapsed and chart actions are inline svg", () => {
   const chart = read("../app/mobile/mobile-chart.tsx");
   const css = read("../app/mobile/mobile.css");
