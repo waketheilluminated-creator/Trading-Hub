@@ -43,6 +43,14 @@ export function mobileThemeFromScheme(prefersLight: boolean): ThemeName {
 export const MOBILE_THEME_BOOTSTRAP =
   `(function(){try{var light=window.matchMedia("(prefers-color-scheme: light)").matches;document.documentElement.classList.toggle("theme-light",light);document.documentElement.style.colorScheme=light?"light":"dark";}catch(e){}})();`;
 
+/** One or two letters from the base asset. The header badge is not a hardcoded coin mark. */
+export function mobileCoinBadge(symbol: string): string {
+  const compact = symbol.toUpperCase().replace(/[-_/:\s]/g, "");
+  const base = compact.endsWith("USDT") && compact.length > 4 ? compact.slice(0, -4) : compact;
+  const mark = base.replace(/[^A-Z0-9]/g, "").slice(0, 2);
+  return mark || "•";
+}
+
 /** Short header that fits an iPhone 16e/17e beside the quote chip. */
 export function mobileChartTitle(symbol: string): string {
   const compact = symbol.toUpperCase().replace(/[-_/:\s]/g, "");
