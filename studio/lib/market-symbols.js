@@ -16,18 +16,25 @@ const POPULAR_SYMBOL_RANK = {
   XRPUSDT: 3,
 };
 
+/** @param {readonly ("bybit" | "binance" | "okx" | "bitget")[]} [venues] */
 export function fallbackCatalog(venues = MARKET_VENUES) {
   return venues.flatMap((venue) => FALLBACK_TICKERS.map((ticker) => tagMarket(venue, ticker)));
 }
 
+/**
+ * @param {"bybit" | "binance" | "okx" | "bitget"} venue
+ * @param {{ symbol: string, base: string, quote?: string, kind?: string, underlying?: string }} market
+ */
 export function tagMarket(venue, market) {
-  return {
+  const tagged = {
     venue,
     symbol: compactSymbol(market.symbol),
     base: market.base,
     quote: market.quote || "USDT",
     kind: market.kind || "perpetual",
   };
+  if (typeof market.underlying === "string" && market.underlying) tagged.underlying = market.underlying;
+  return tagged;
 }
 
 export function marketIdentity(market) {

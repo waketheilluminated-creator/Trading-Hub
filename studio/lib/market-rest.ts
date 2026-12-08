@@ -21,7 +21,9 @@ export type RestKlineResult = {
   source: "official" | "public-mirror";
 };
 
-export type RestMarketOption = { symbol: string; base: string; quote: string };
+export type RestMarketOption = { symbol: string; base: string; quote: string; kind?: string; underlying?: string };
+
+export type MarketCatalogOptions = { includeTradfi?: boolean };
 
 export type RestMarketsResult = {
   venue: MarketVenue;
@@ -96,18 +98,19 @@ export async function fetchVenueKlines(
 export async function fetchVenueMarkets(
   venue: MarketVenue,
   fetchImpl: FetchImpl = fetch,
+  options: MarketCatalogOptions = {},
 ): Promise<RestMarketsResult> {
   if (venue === "binance") {
     return fetchFirstWorking(BINANCE_KLINE_HOSTS, venue, async (host) => {
       const payload = await requestJson(fetchImpl, marketsRequestUrl(venue, host.source), venue);
-      return { venue, markets: parseVenueMarkets(venue, payload), source: host.source };
+      return { venue, markets: parseVenueMarkets(venue, payload, options), source: host.source };
     });
   }
   const payload = await requestJson(fetchImpl, marketsRequestUrl(venue), venue);
-  return { venue, markets: parseVenueMarkets(venue, payload), source: "official" };
+  return { venue, markets: parseVenueMarkets(venue, payload, options), source: "official" };
 }
 
-export function parseVenueMarkets(venue: MarketVenue, payload: unknown): RestMarketOption[] {
+export function parseVenueMarkets(venue: MarketVenue, payload: unknown, options: MarketCatalogOptions = {}): RestMarketOption[] {
   if (venue === "bybit") {
     const rows = Array.isArray((payload as { result?: { list?: unknown } })?.result?.list)
       ? (payload as { result: { list: Record<string, unknown>[] } }).result.list
@@ -141,9 +144,15 @@ export function parseVenueMarkets(venue: MarketVenue, payload: unknown): RestMar
     : [];
   return uniqueMarkets(rows.flatMap((row) => {
     if (row.status !== "TRADING" || row.quoteAsset !== "USDT") return [];
-    if (row.contractType && row.contractType !== "PERPETUAL") return [];
+    const tradfi = row.contractType === "TRADIFI_PERPETUAL";
+    if (row.contractType && row.contractType !== "PERPETUAL" && !(options.includeTradfi && tradfi)) return [];
     if (typeof row.symbol !== "string" || typeof row.baseAsset !== "string") return [];
-    return [{ symbol: row.symbol, base: row.baseAsset, quote: "USDT" }];
+    const market: RestMarketOption = { symbol: row.symbol, base: row.baseAsset, quote: "USDT" };
+    if (tradfi) {
+      market.kind = "tradfi";
+      market.underlying = row.baseAsset;
+    }
+    return [market];
   }));
 }
 
