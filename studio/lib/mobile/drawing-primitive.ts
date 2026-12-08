@@ -1,10 +1,16 @@
 import type { CanvasRenderingTarget2D } from "fancy-canvas";
-import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, SeriesAttachedParameter, Time } from "lightweight-charts";
+import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from "lightweight-charts";
 import { priceChangeMetrics } from "../drawings/geometry.ts";
 import type { MobileDrawing, MobilePoint } from "./drawings.ts";
 
 type PriceToY = (price: number) => number | null;
 type TimeToX = (time: Time) => number | null;
+
+export type DrawingTimeProjection = {
+  lastBarTime: number;
+  lastLogical: number;
+  intervalSec: number;
+};
 
 const PREVIEW = "__preview__";
 
@@ -15,6 +21,7 @@ class MobileDrawingRenderer implements IPrimitivePaneRenderer {
     private readonly getPreview: () => MobileDrawing | null,
     private readonly getPriceToY: () => PriceToY | null,
     private readonly getTimeToX: () => TimeToX | null,
+    private readonly getAnchor: () => MobilePoint | null,
   ) {}
 
   draw(target: CanvasRenderingTarget2D): void {
@@ -24,11 +31,13 @@ class MobileDrawingRenderer implements IPrimitivePaneRenderer {
     const drawings = this.getDrawings();
     const preview = this.getPreview();
     const selected = this.getSelected();
+    const anchor = this.getAnchor();
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       for (const drawing of drawings) {
         trace(context, drawing, priceToY, timeToX, mediaSize.width, mediaSize.height, drawing.id === selected);
       }
       if (preview) trace(context, preview, priceToY, timeToX, mediaSize.width, mediaSize.height, false);
+      if (anchor) paintAnchor(context, anchor, priceToY, timeToX);
     });
   }
 }
@@ -43,6 +52,12 @@ export class MobileDrawingPrimitive implements ISeriesPrimitive<Time> {
   private drawings: readonly MobileDrawing[] = [];
   private selectedId: string | null = null;
   private preview: MobileDrawing | null = null;
+  private anchor: MobilePoint | null = null;
+  private projection: DrawingTimeProjection | null = null;
+  private timeScale: {
+    timeToCoordinate(time: Time): number | null;
+    logicalToCoordinate(logical: Logical): number | null;
+  } | null = null;
   private priceToY: PriceToY | null = null;
   private timeToX: TimeToX | null = null;
   private requestUpdate: (() => void) | null = null;
@@ -52,27 +67,54 @@ export class MobileDrawingPrimitive implements ISeriesPrimitive<Time> {
     () => this.preview,
     () => this.priceToY,
     () => this.timeToX,
+    () => this.anchor,
   );
   private readonly views = [new MobileDrawingPaneView(this.paneRenderer)];
 
   attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void {
+    this.timeScale = chart.timeScale();
     this.priceToY = (price) => series.priceToCoordinate(price);
-    this.timeToX = (time) => chart.timeScale().timeToCoordinate(time);
+    this.timeToX = (time) => this.projectX(time);
     this.requestUpdate = requestUpdate;
     requestUpdate();
   }
 
   detached(): void {
+    this.timeScale = null;
     this.priceToY = null;
     this.timeToX = null;
     this.requestUpdate = null;
   }
 
-  setState(drawings: readonly MobileDrawing[], selectedId: string | null, preview: MobileDrawing | null): void {
+  /** Lets a point parked in the whitespace still paint. Storage stays time+price. */
+  setProjection(projection: DrawingTimeProjection | null): void {
+    this.projection = projection;
+    this.requestUpdate?.();
+  }
+
+  setState(
+    drawings: readonly MobileDrawing[],
+    selectedId: string | null,
+    preview: MobileDrawing | null,
+    anchor: MobilePoint | null = null,
+  ): void {
     this.drawings = drawings;
     this.selectedId = selectedId;
     this.preview = preview;
+    this.anchor = anchor;
     this.requestUpdate?.();
+  }
+
+  private projectX(time: Time): number | null {
+    const scale = this.timeScale;
+    if (!scale) return null;
+    const direct = scale.timeToCoordinate(time);
+    if (direct != null && Number.isFinite(direct)) return direct;
+    const hint = this.projection;
+    if (!hint || !(hint.intervalSec > 0) || typeof time !== "number") return null;
+    const logical = hint.lastLogical + (time - hint.lastBarTime) / hint.intervalSec;
+    const x = scale.logicalToCoordinate(logical as Logical);
+    return x != null && Number.isFinite(x) ? x : null;
   }
 
   updateAllViews(): void {}
@@ -190,6 +232,20 @@ function trace(
       void neverDrawing;
     }
   }
+  context.restore();
+}
+
+function paintAnchor(context: CanvasRenderingContext2D, anchor: MobilePoint, priceToY: PriceToY, timeToX: TimeToX): void {
+  const at = xy(anchor, priceToY, timeToX);
+  if (!at) return;
+  context.save();
+  context.fillStyle = "#2962ff";
+  context.strokeStyle = "#ffffff";
+  context.lineWidth = 1.5;
+  context.beginPath();
+  context.arc(at.x, at.y, 4, 0, Math.PI * 2);
+  context.fill();
+  context.stroke();
   context.restore();
 }
 

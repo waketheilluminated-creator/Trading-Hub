@@ -32,6 +32,16 @@ export async function loadNativeAlertPlatform(): Promise<NativeAlertPlatform | n
   };
 }
 
+/** Light tick when a drawing point lands. Browsers and missing plugins no-op. */
+export async function tickPlacementHaptic(): Promise<void> {
+  if (!isNativeShell() || !Capacitor.isNativePlatform()) return;
+  try {
+    await Haptics.impact({ style: ImpactStyle.Light });
+  } catch {
+    /* placement still commits when haptics are unavailable */
+  }
+}
+
 async function waitForPushToken(): Promise<string> {
   let accept: (token: string) => void = () => {};
   let rejectToken: (error: Error) => void = () => {};
