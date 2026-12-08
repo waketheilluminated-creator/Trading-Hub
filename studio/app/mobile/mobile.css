@@ -58,12 +58,13 @@
 .m-chip-wrap { display: inline-flex; flex: none; align-items: center; gap: 1px; max-height: 32px; }
 .m-chip-remove { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; }
 .m-sheet { position: fixed; z-index: 40; left: 0; right: 0; top: var(--sheet-top, 0px); height: var(--sheet-vvh, 100dvh); display: flex; flex-direction: column; justify-content: flex-end; background: rgba(0, 0, 0, 0.45); }
-.m-sheet-card { display: flex; flex-direction: column; max-height: calc(var(--sheet-vvh, 78dvh) - env(safe-area-inset-top) - 8px); padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; background: var(--panel); }
+.m-sheet-card { display: flex; flex-direction: column; height: min(78dvh, calc(var(--sheet-vvh, 100dvh) - env(safe-area-inset-top) - 8px)); max-height: calc(var(--sheet-vvh, 78dvh) - env(safe-area-inset-top) - 8px); padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; background: var(--panel); }
 .m-sheet-bar { display: flex; align-items: center; gap: 4px; }
 .m-sheet-bar h2 { flex: 1; margin: 0; font-size: 15px; }
 .m-sheet-search { display: flex; align-items: center; gap: 6px; margin: 8px 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .m-sheet-search input { flex: 1; min-width: 0; padding: 8px 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 16px; }
-.m-sheet-list { min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+.m-sheet-list { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+.m-sheet-empty { margin: 14px 2px; color: var(--muted); font-size: 13px; text-align: center; }
 .m-sheet-label { margin: 6px 2px; color: var(--muted); font-size: 11px; }
 .m-result, .m-edit-row { display: flex; align-items: center; gap: 4px; min-height: 36px; }
 .m-result-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 2px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
