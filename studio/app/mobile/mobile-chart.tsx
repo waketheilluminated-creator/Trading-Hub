@@ -40,6 +40,7 @@ import {
   writeMobileSymbols,
   writeRecent,
 } from "@/lib/mobile/watchlist.ts";
+import { createSymbolLongPressGuard, SYMBOL_LONG_PRESS_MS } from "@/lib/mobile/symbol-long-press.ts";
 import {
   MOBILE_KEY_LEVEL_DEFAULTS,
   mobileKeyLevelLines,
@@ -377,6 +378,9 @@ export function MobileChart() {
   const symbolRef = useRef("BTCUSDT");
   const longTimerRef = useRef<number | null>(null);
   const longFiredRef = useRef(false);
+  const [longPressGuard] = useState(() => createSymbolLongPressGuard());
+  const longPressGuardRef = useRef(longPressGuard);
+  const symbolRowRef = useRef<HTMLDivElement | null>(null);
   const intervalRef = useRef<ChartInterval>("30");
   const venueRef = useRef<MarketVenue>("binance");
   const toolRef = useRef<MobileTool>("select");
@@ -1537,20 +1541,67 @@ export function MobileChart() {
     return choices;
   }, [book.alerts, symbol, watchlist]);
 
-  function armSymbolPress() {
+  function armSymbolPress(event?: ReactPointerEvent<HTMLButtonElement>) {
     longFiredRef.current = false;
+    longPressGuardRef.current?.pressStart(performance.now(), event ? { x: event.clientX, y: event.clientY } : undefined);
     if (longTimerRef.current) window.clearTimeout(longTimerRef.current);
     longTimerRef.current = window.setTimeout(() => {
+      if (!longPressGuardRef.current?.hold(performance.now()).fired) return;
       longFiredRef.current = true;
       setEditSymbols((value) => !value);
       setSheetOpen(true);
-    }, 500);
+    }, SYMBOL_LONG_PRESS_MS);
+  }
+
+  function trackSymbolPress(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!longTimerRef.current) return;
+    longPressGuardRef.current?.move({ x: event.clientX, y: event.clientY });
   }
 
   function cancelSymbolPress() {
     if (longTimerRef.current) window.clearTimeout(longTimerRef.current);
     longTimerRef.current = null;
   }
+
+  // The chip long-press opens the symbol sheet under the finger, so the click synthesized on release
+  // would land on a sheet row. A non-passive touchend listener cancels those compatibility mouse
+  // events; a capture-phase click listener is the fallback when the touchend is not cancelable.
+  useEffect(() => {
+    const row = symbolRowRef.current;
+    if (!row) return;
+    const onTouchEnd = (event: TouchEvent) => {
+      const guard = longPressGuardRef.current;
+      if (!guard || !longFiredRef.current) return;
+      const action = guard.release(performance.now(), { cancelable: event.cancelable });
+      if (action === "prevent-click" && event.cancelable) event.preventDefault();
+    };
+    const onClickCapture = (event: MouseEvent) => {
+      if (longPressGuardRef.current?.consumeClick(performance.now())) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const onPointerDownCapture = (event: PointerEvent) => {
+      const guard = longPressGuardRef.current;
+      if (!guard || !longFiredRef.current) return;
+      const touchEndFollows = event.pointerType !== "mouse";
+      if (touchEndFollows && row.contains(event.target as Node)) {
+        // Start of a new press on a chip: armSymbolPress resets the guard itself.
+        return;
+      }
+      // A new touch elsewhere, or any mouse press, means the previous long-press already ended.
+      guard.cancel();
+      longFiredRef.current = false;
+    };
+    row.addEventListener("touchend", onTouchEnd, { passive: false });
+    window.addEventListener("click", onClickCapture, true);
+    window.addEventListener("pointerdown", onPointerDownCapture, true);
+    return () => {
+      row.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("click", onClickCapture, true);
+      window.removeEventListener("pointerdown", onPointerDownCapture, true);
+    };
+  }, [tab]);
 
   function chooseSymbol(next: string) {
     setRecentSymbols((current) => pushRecent(current, next));
@@ -1689,7 +1740,7 @@ export function MobileChart() {
       </div>
 
       {tab === "chart" && <div className="m-controls">
-        <div className="m-scroll" role="group" aria-label="Symbols" data-edit={editSymbols ? "true" : "false"}>
+        <div ref={symbolRowRef} className="m-scroll" role="group" aria-label="Symbols" data-edit={editSymbols ? "true" : "false"}>
           <button type="button" className="m-chip m-chip-search" aria-label="Search symbols" onClick={() => setSheetOpen(true)}>
             <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="4.2" stroke="currentColor" strokeWidth="1.4" />
@@ -1709,8 +1760,12 @@ export function MobileChart() {
                 aria-label={`Symbol ${item}`}
                 aria-pressed={item === symbol}
                 onPointerDown={armSymbolPress}
+                onPointerMove={trackSymbolPress}
                 onPointerUp={cancelSymbolPress}
-                onPointerCancel={cancelSymbolPress}
+                onPointerCancel={() => {
+                  cancelSymbolPress();
+                  longPressGuardRef.current?.cancel();
+                }}
                 onClick={() => {
                   if (longFiredRef.current) {
                     longFiredRef.current = false;

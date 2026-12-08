@@ -180,6 +180,9 @@ export function MobileSymbolSheet({
           {recentRows.map((symbol) => (
             <button key={symbol} type="button" className="m-result-main" aria-label={symbol} onClick={() => onSelect(symbol)}>{symbol}</button>
           ))}
+          {catalog && debounced && results.length === 0 && (
+            <p className="m-sheet-empty" role="status">No symbols match</p>
+          )}
           {results.map((market) => {
             const listed = watchlist.includes(market.symbol);
             const full = !listed && watchlist.length >= MOBILE_WATCHLIST_MAX;

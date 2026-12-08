@@ -38,3 +38,7 @@ yarn-error.log*
 /.wrangler/
 /outputs/
 /work/
+
+# playwright
+/e2e/.results/
+/playwright-report/
