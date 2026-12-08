@@ -5,7 +5,7 @@
  * Pine Script is intentionally not on this page.
  * Overlay toggles (showLiq, showDrawings, alertsOn) only swap primitive data — they never fit or rescale.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   CandlestickSeries,
   ColorType,
@@ -13,6 +13,7 @@ import {
   createChart,
   type IChartApi,
   type ISeriesApi,
+  type Logical,
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
@@ -50,7 +51,7 @@ import {
   type SeenLiqLevels,
 } from "@/lib/mobile/liq-cluster-alerts.ts";
 import { readServerPushActive, shouldSkipLocalLiqNotification } from "@/lib/push/client.ts";
-import { configureNativeShell, disableServerPush, loadNativeAlertPlatform, registerServerPush } from "@/lib/native-runtime.ts";
+import { configureNativeShell, disableServerPush, loadNativeAlertPlatform, registerServerPush, tickPlacementHaptic } from "@/lib/native-runtime.ts";
 import {
   applyTap,
   historyCommit,
@@ -68,6 +69,20 @@ import {
   type MobileTool,
 } from "@/lib/mobile/drawings.ts";
 import { MobileDrawingPrimitive, previewDrawing } from "@/lib/mobile/drawing-primitive.ts";
+import { extrapolateTime, intervalSeconds, pointFromScale } from "@/lib/mobile/coords.ts";
+import {
+  activateTool,
+  classifyPointerGesture,
+  commitTap,
+  crosshairAfterMove,
+  defaultCrosshair,
+  shouldIgnoreCompatMouse,
+  type Crosshair,
+  type PaneBox,
+  type Placement,
+  type PointerKind,
+} from "@/lib/mobile/placement.ts";
+import { MOBILE_TOOLS } from "@/lib/mobile/tools.ts";
 import {
   selectMobileLiqBoxes,
   type MobileLiqBox,
@@ -110,19 +125,6 @@ const INTERVALS: { id: ChartInterval; label: string }[] = [
   { id: "240", label: "4h" },
   { id: "D", label: "1D" },
 ];
-const TOOLS: { id: MobileTool; label: string }[] = [
-  { id: "select", label: "Select drawing" },
-  { id: "rectangle", label: "Rectangle" },
-  { id: "long", label: "Long position" },
-  { id: "short", label: "Short position" },
-  { id: "text", label: "Text annotation" },
-  { id: "trend-line", label: "Trendline" },
-  { id: "horizontal-line", label: "Horizontal line" },
-  { id: "horizontal-ray", label: "Horizontal ray" },
-  { id: "price-range", label: "Price range" },
-  { id: "crosshair", label: "Crosshair" },
-];
-
 type FeedStatus = "loading" | "online" | "polling" | "error";
 type TabId = "chart" | "alerts";
 
@@ -208,6 +210,83 @@ async function fetchCandles(symbol: string, interval: ChartInterval, limit: numb
   throw new Error(lastError);
 }
 
+type OverlayGesture = {
+  pointerId: number;
+  kind: PointerKind;
+  startX: number;
+  startY: number;
+  startT: number;
+  origin: Crosshair;
+  cancelled: boolean;
+};
+
+declare global {
+  interface Window {
+    __thTest?: {
+      priceAtY: (y: number) => number | null;
+      timeAtX: (x: number) => number | null;
+      drawings: () => MobileDrawing[];
+      crosshair: () => Crosshair | null;
+      visibleRange: () => { from: unknown; to: unknown } | null;
+      priceRange: () => { from: number; to: number } | null;
+    };
+  }
+}
+
+function measurePane(host: HTMLElement, chart: IChartApi): PaneBox | null {
+  const width = host.clientWidth - chart.priceScale("right").width();
+  const height = host.clientHeight - chart.timeScale().height();
+  if (!(width > 1) || !(height > 1)) return null;
+  return { left: 0, top: 0, width, height };
+}
+
+function chartPoint(
+  chart: IChartApi,
+  series: ISeriesApi<"Candlestick">,
+  bars: readonly MarketCandle[],
+  intervalId: string,
+  x: number,
+  y: number,
+): MobilePoint | null {
+  const step = intervalSeconds(intervalId);
+  if (step == null || bars.length === 0) return null;
+  const coordinateTime = chart.timeScale().coordinateToTime(x);
+  const logical = chart.timeScale().coordinateToLogical(x);
+  return pointFromScale({
+    price: series.coordinateToPrice(y),
+    coordinateTime: typeof coordinateTime === "number" ? coordinateTime : null,
+    logical: logical == null ? null : logical,
+    lastBarTime: bars[bars.length - 1].time,
+    lastLogical: bars.length - 1,
+    intervalSec: step,
+  });
+}
+
+function xForTime(chart: IChartApi, time: number, bars: readonly MarketCandle[], intervalId: string): number | null {
+  const scale = chart.timeScale();
+  const direct = scale.timeToCoordinate(time as UTCTimestamp);
+  if (direct != null && Number.isFinite(direct)) return direct;
+  const step = intervalSeconds(intervalId);
+  if (step == null || bars.length === 0) return null;
+  const last = bars[bars.length - 1];
+  const logical = (bars.length - 1) + (time - last.time) / step;
+  const x = scale.logicalToCoordinate(logical as Logical);
+  return x != null && Number.isFinite(x) ? x : null;
+}
+
+function crosshairTimeLabel(unixSec: number, intervalId: ChartInterval): string {
+  if (intervalId !== "D") return formatMobileAxisTime(unixSec);
+  const date = new Date(unixSec * 1000);
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${month}-${day}`;
+}
+
+function overlayLocal(event: ReactPointerEvent<HTMLDivElement>): Crosshair {
+  const rect = event.currentTarget.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
 function ToolGlyph({ tool }: { tool: MobileTool }) {
   const common = { width: 18, height: 18, viewBox: "0 0 18 18", fill: "none", "aria-hidden": true as const };
   switch (tool) {
@@ -286,6 +365,11 @@ export function MobileChart() {
   const venueRef = useRef<MarketVenue>("binance");
   const toolRef = useRef<MobileTool>("select");
   const draftRef = useRef<MobileDraft>(null);
+  const crosshairRef = useRef<Crosshair | null>(null);
+  const paneBoxRef = useRef<PaneBox | null>(null);
+  const gestureRef = useRef<OverlayGesture | null>(null);
+  const pointersRef = useRef(new Set<number>());
+  const lastTouchRef = useRef(0);
   const drawingsRef = useRef<MobileDrawing[]>([]);
   const selectedRef = useRef<string | null>(null);
   const showDrawingsRef = useRef(true);
@@ -317,6 +401,8 @@ export function MobileChart() {
   const [status, setStatus] = useState<FeedStatus>("loading");
   const [feedError, setFeedError] = useState<string | null>(null);
   const [tool, setTool] = useState<MobileTool>("select");
+  const [crosshair, setCrosshair] = useState<Crosshair | null>(null);
+  const [paneBox, setPaneBox] = useState<PaneBox | null>(null);
   const [toolbarOpen, setToolbarOpen] = useState(false);
   const [drawings, setDrawings] = useState<MobileDrawing[]>([]);
   const [history, setHistory] = useState<DrawingHistory>(() => historyInit([]));
@@ -405,6 +491,8 @@ export function MobileChart() {
     intervalRef.current = interval;
     toolRef.current = tool;
     draftRef.current = draft;
+    crosshairRef.current = crosshair;
+    paneBoxRef.current = paneBox;
     drawingsRef.current = drawings;
     selectedRef.current = selectedId;
     showDrawingsRef.current = showDrawings;
@@ -415,7 +503,7 @@ export function MobileChart() {
     notifyOnRef.current = notifyOn;
     candlesRef.current = candles;
     bookRef.current = book;
-  }, [symbol, interval, tool, draft, drawings, selectedId, showDrawings, showLiq, boxes, tab, soundOn, notifyOn, candles, book]);
+  }, [symbol, interval, tool, draft, crosshair, paneBox, drawings, selectedId, showDrawings, showLiq, boxes, tab, soundOn, notifyOn, candles, book]);
 
   useEffect(() => {
     // After paint, so the server HTML stays collapsed and hydration matches.
@@ -464,10 +552,159 @@ export function MobileChart() {
     const chart = chartRef.current;
     const series = candleRef.current;
     if (!chart || !series) return null;
-    const priceAt = series.coordinateToPrice(y);
-    const time = chart.timeScale().coordinateToTime(x);
-    if (priceAt == null || typeof time !== "number") return null;
-    return { time, price: priceAt };
+    return chartPoint(chart, series, candlesRef.current, intervalRef.current, x, y);
+  }
+
+  function placementNow(): Placement {
+    const active = toolRef.current;
+    const at = crosshairRef.current;
+    if (active === "select" || !at) return { mode: "idle" };
+    if (active === "crosshair") return { mode: "cursor", crosshair: at };
+    const pending = draftRef.current;
+    const placed = pending && pending.tool === active ? [pending.start] : [];
+    return { mode: "armed", tool: active, placed, crosshair: at };
+  }
+
+  function applyPlacement(next: Placement) {
+    if (next.mode === "idle") {
+      toolRef.current = "select";
+      draftRef.current = null;
+      crosshairRef.current = null;
+      setTool("select");
+      setCrosshair(null);
+      setDraft(null);
+      setPreview(null);
+      return;
+    }
+    if (next.mode === "cursor") {
+      toolRef.current = "crosshair";
+      draftRef.current = null;
+      crosshairRef.current = next.crosshair;
+      setTool("crosshair");
+      setCrosshair(next.crosshair);
+      setDraft(null);
+      setPreview(null);
+      return;
+    }
+    const nextDraft = next.placed.length > 0 ? { tool: next.tool, start: next.placed[0] } : null;
+    toolRef.current = next.tool;
+    draftRef.current = nextDraft;
+    crosshairRef.current = next.crosshair;
+    setTool(next.tool);
+    setCrosshair(next.crosshair);
+    setDraft(nextDraft);
+    if (!nextDraft) setPreview(null);
+  }
+
+  function onPickTool(id: MobileTool) {
+    const host = hostRef.current;
+    const chart = chartRef.current;
+    const box = host && chart ? measurePane(host, chart) : paneBoxRef.current;
+    if (box) {
+      paneBoxRef.current = box;
+      setPaneBox(box);
+    }
+    const pane = box ?? { left: 0, top: 0, width: 1, height: 1 };
+    const series = candleRef.current;
+    const last = candlesRef.current[candlesRef.current.length - 1];
+    const y = series && last ? series.priceToCoordinate(last.close) : null;
+    const priceY = y != null && Number.isFinite(y) ? y : pane.top + pane.height / 2;
+    applyPlacement(activateTool(placementNow(), id, pane, priceY));
+  }
+
+  function onOverlayPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (shouldIgnoreCompatMouse(event.pointerType, performance.now() - lastTouchRef.current)) return;
+    pointersRef.current.add(event.pointerId);
+    if (event.pointerType === "touch") {
+      lastTouchRef.current = performance.now();
+      event.preventDefault();
+    }
+    const origin = crosshairRef.current;
+    const box = paneBoxRef.current;
+    if (!origin || !box) return;
+    if (pointersRef.current.size >= 2) {
+      if (gestureRef.current) gestureRef.current.cancelled = true;
+      return;
+    }
+    const point = overlayLocal(event);
+    const kind: PointerKind = event.pointerType === "mouse" ? "mouse" : event.pointerType === "pen" ? "pen" : "touch";
+    const start = kind === "mouse" ? crosshairAfterMove(origin, point, point, box, "mouse") : origin;
+    if (kind === "mouse") {
+      crosshairRef.current = start;
+      setCrosshair(start);
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gestureRef.current = {
+      pointerId: event.pointerId,
+      kind,
+      startX: point.x,
+      startY: point.y,
+      startT: performance.now(),
+      origin: start,
+      cancelled: false,
+    };
+  }
+
+  function onOverlayPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (shouldIgnoreCompatMouse(event.pointerType, performance.now() - lastTouchRef.current)) return;
+    const box = paneBoxRef.current;
+    if (!box) return;
+    const point = overlayLocal(event);
+    const gesture = gestureRef.current;
+    if (gesture && gesture.pointerId === event.pointerId && !gesture.cancelled) {
+      const next = crosshairAfterMove(gesture.origin, { x: gesture.startX, y: gesture.startY }, point, box, gesture.kind);
+      crosshairRef.current = next;
+      setCrosshair(next);
+      return;
+    }
+    if (!gesture && event.pointerType === "mouse") {
+      const next = crosshairAfterMove(point, point, point, box, "mouse");
+      crosshairRef.current = next;
+      setCrosshair(next);
+    }
+  }
+
+  function onOverlayPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (shouldIgnoreCompatMouse(event.pointerType, performance.now() - lastTouchRef.current)) {
+      pointersRef.current.delete(event.pointerId);
+      return;
+    }
+    if (event.pointerType === "touch") lastTouchRef.current = performance.now();
+    pointersRef.current.delete(event.pointerId);
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    gestureRef.current = null;
+    const point = overlayLocal(event);
+    const verdict = classifyPointerGesture({
+      durationMs: performance.now() - gesture.startT,
+      movementPx: Math.hypot(point.x - gesture.startX, point.y - gesture.startY),
+      pointerCount: gesture.cancelled ? 2 : 1,
+    });
+    if (verdict !== "tap") return;
+    const chart = chartRef.current;
+    const series = candleRef.current;
+    const box = paneBoxRef.current;
+    if (!chart || !series || !box) return;
+    const result = commitTap({
+      placement: placementNow(),
+      drawings: drawingsRef.current,
+      finger: point,
+      pane: box,
+      resolve: (at) => chartPoint(chart, series, candlesRef.current, intervalRef.current, at.x, at.y),
+      now: Date.now(),
+      id: `m-${idRef.current++}`,
+    });
+    if (result.committed) {
+      commitDrawings(result.drawings);
+      setSelectedId(result.selectedId);
+      void tickPlacementHaptic();
+    }
+    applyPlacement(result.placement);
+  }
+
+  function onOverlayPointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    pointersRef.current.delete(event.pointerId);
+    if (gestureRef.current?.pointerId === event.pointerId) gestureRef.current = null;
   }
 
   async function deliver(event: TouchFire, gate: { sound: boolean; notify: boolean; symbol?: string; interval?: ChartInterval; ownSwitch?: boolean } = { sound: true, notify: true }) {
@@ -797,7 +1034,7 @@ export function MobileChart() {
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => {});
 
     const project = (point: MobilePoint) => {
-      const x = chart.timeScale().timeToCoordinate(point.time as UTCTimestamp);
+      const x = xForTime(chart, point.time, candlesRef.current, intervalRef.current);
       const y = series.priceToCoordinate(point.price);
       if (x == null || y == null) return null;
       return { x, y };
@@ -810,35 +1047,12 @@ export function MobileChart() {
       }
       return null;
     };
-    const onClick = (param: { point?: { x: number; y: number }; time?: Time }) => {
-      if (!param.point || !showDrawingsRef.current) return;
-      const at = pointFromEvent(param.point.x, param.point.y);
-      if (!at) return;
-      const active = toolRef.current;
-      if (active === "select" || active === "crosshair") {
-        const hit = hitAt(param.point);
-        setSelectedId(hit?.id ?? null);
-        return;
-      }
-      const placed = applyTap(active, draftRef.current, drawingsRef.current, at, Date.now(), `m-${idRef.current++}`);
-      setDraft(placed.draft);
-      setPreview(null);
-      if (placed.committed) {
-        commitDrawings(placed.drawings);
-        setSelectedId(placed.drawings[placed.drawings.length - 1]?.id ?? null);
-      }
+    const onSelectClick = (param: { point?: { x: number; y: number } }) => {
+      if (toolRef.current !== "select" || !param.point || !showDrawingsRef.current) return;
+      setSelectedId(hitAt(param.point)?.id ?? null);
     };
     const detachPriceAxis = attachPriceAxisGestures(host, chart);
-    chart.subscribeClick(onClick);
-    chart.subscribeCrosshairMove((param) => {
-      const pending = draftRef.current;
-      if (!pending || !param.point) { setPreview((current) => current ? null : current); return; }
-      const at = pointFromEvent(param.point.x, param.point.y);
-      if (!at) return;
-      const ghost = applyTap(pending.tool, pending, [], at, Date.now(), "preview");
-      const created = ghost.drawings[0];
-      setPreview(created ? previewDrawing(created) : null);
-    });
+    chart.subscribeClick(onSelectClick);
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
       syncEdgeRef.current();
     });
@@ -891,10 +1105,10 @@ export function MobileChart() {
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    const placing = tool !== "select" && tool !== "crosshair";
+    const locked = tool !== "select";
     chart.applyOptions({
-      handleScroll: { pressedMouseMove: !placing, horzTouchDrag: !placing, vertTouchDrag: false, mouseWheel: true },
-      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: !placing },
+      handleScroll: { pressedMouseMove: !locked, horzTouchDrag: !locked, vertTouchDrag: false, mouseWheel: !locked },
+      handleScale: { mouseWheel: true, pinch: !locked, axisPressedMouseMove: true },
     });
   }, [tool]);
 
@@ -1084,8 +1298,103 @@ export function MobileChart() {
   }, [showLiq, boxes, candles, price]);
 
   useEffect(() => {
-    drawRef.current?.setState(showDrawings ? drawings : [], showDrawings ? selectedId : null, showDrawings ? preview : null);
-  }, [showDrawings, drawings, selectedId, preview]);
+    drawRef.current?.setState(
+      showDrawings ? drawings : [],
+      showDrawings ? selectedId : null,
+      showDrawings ? preview : null,
+      showDrawings ? draft?.start ?? null : null,
+    );
+  }, [showDrawings, drawings, selectedId, preview, draft]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const measure = () => {
+      const chart = chartRef.current;
+      const next = chart ? measurePane(host, chart) : null;
+      paneBoxRef.current = next;
+      setPaneBox((current) => {
+        if (current && next && current.left === next.left && current.top === next.top && current.width === next.width && current.height === next.height) return current;
+        return next;
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    const frame = window.requestAnimationFrame(measure);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    const step = intervalSeconds(interval);
+    const last = candles[candles.length - 1];
+    drawRef.current?.setProjection(step != null && last ? {
+      lastBarTime: last.time,
+      lastLogical: candles.length - 1,
+      intervalSec: step,
+    } : null);
+  }, [candles, interval]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const series = candleRef.current;
+    if (!draft || !crosshair || !chart || !series) {
+      setPreview(null);
+      return;
+    }
+    const at = chartPoint(chart, series, candlesRef.current, intervalRef.current, crosshair.x, crosshair.y);
+    if (!at) {
+      setPreview(null);
+      return;
+    }
+    const ghost = applyTap(draft.tool, draft, [], at, Date.now(), "preview");
+    const created = ghost.drawings[0];
+    setPreview(created ? previewDrawing(created) : null);
+  }, [draft, crosshair]);
+
+  useEffect(() => {
+    if (tool === "select" || crosshair || !paneBox) return;
+    const series = candleRef.current;
+    const last = candlesRef.current[candlesRef.current.length - 1];
+    const y = series && last ? series.priceToCoordinate(last.close) : null;
+    const priceY = y != null && Number.isFinite(y) ? y : paneBox.top + paneBox.height / 2;
+    setCrosshair(defaultCrosshair(paneBox, priceY));
+  }, [tool, crosshair, paneBox, candles]);
+
+  useEffect(() => {
+    const enabled = window.location.search.includes("e2e=1") || process.env.NODE_ENV !== "production";
+    if (!enabled) return;
+    window.__thTest = {
+      priceAtY: (y) => {
+        const price = candleRef.current?.coordinateToPrice(y);
+        return price == null ? null : price;
+      },
+      timeAtX: (x) => {
+        const chart = chartRef.current;
+        const bars = candlesRef.current;
+        const step = intervalSeconds(intervalRef.current);
+        if (!chart || !step || bars.length === 0) return null;
+        const coordinateTime = chart.timeScale().coordinateToTime(x);
+        const logical = chart.timeScale().coordinateToLogical(x);
+        return extrapolateTime({
+          coordinateTime: typeof coordinateTime === "number" ? coordinateTime : null,
+          logical: logical == null ? null : logical,
+          lastBarTime: bars[bars.length - 1].time,
+          lastLogical: bars.length - 1,
+          intervalSec: step,
+        });
+      },
+      drawings: () => drawingsRef.current,
+      crosshair: () => crosshairRef.current,
+      visibleRange: () => chartRef.current?.timeScale().getVisibleRange() ?? null,
+      priceRange: () => candleRef.current?.priceScale().getVisibleRange() ?? null,
+    };
+    return () => {
+      delete window.__thTest;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1179,6 +1488,12 @@ export function MobileChart() {
     }
   }
 
+  const showPlacementOverlay = tool !== "select";
+  const chipDigits = precisionFromTick(inferTickFromCandles(candles) ?? 0.1);
+  const crosshairMark = showPlacementOverlay && crosshair && chartRef.current && candleRef.current
+    ? chartPoint(chartRef.current, candleRef.current, candles, interval, crosshair.x, crosshair.y)
+    : null;
+
   return (
     <div className="m-app" data-mobile-page="chart">
       <header className="m-head">
@@ -1198,6 +1513,34 @@ export function MobileChart() {
 
       <div className="m-stage" data-key-lines={keyLevels && keyLevels.symbol === symbol ? mobileKeyLevelLines(keyLevels, { walls: showWalls, clusters: showClusters, maxPain: showMaxPain }).length : 0}>
         <div ref={hostRef} className="m-chart" data-hidden={tab === "chart" ? "false" : "true"} aria-label={`${symbol} ${interval} chart`} />
+        {showPlacementOverlay && tab === "chart" && showDrawings && paneBox && crosshair && (
+          <>
+            <div
+              data-testid="m-crosshair"
+              className="m-crosshair"
+              style={{ left: paneBox.left, top: paneBox.top, width: paneBox.width, height: paneBox.height }}
+              onPointerDown={onOverlayPointerDown}
+              onPointerMove={onOverlayPointerMove}
+              onPointerUp={onOverlayPointerUp}
+              onPointerCancel={onOverlayPointerCancel}
+              onContextMenu={(event) => event.preventDefault()}
+              onWheel={(event) => event.preventDefault()}
+            >
+              <div className="m-crosshair-v" style={{ left: crosshair.x - paneBox.left }} />
+              <div className="m-crosshair-h" style={{ top: crosshair.y - paneBox.top }} />
+            </div>
+            {crosshairMark && (
+              <div className="m-crosshair-chip is-price" style={{ left: paneBox.left + paneBox.width, top: paneBox.top + (crosshair.y - paneBox.top) }} aria-hidden="true">
+                {crosshairMark.price.toLocaleString("en-US", { maximumFractionDigits: chipDigits })}
+              </div>
+            )}
+            {crosshairMark && (
+              <div className="m-crosshair-chip is-time" style={{ left: paneBox.left + (crosshair.x - paneBox.left), top: paneBox.top + paneBox.height }} aria-hidden="true">
+                {crosshairTimeLabel(crosshairMark.time, interval)}
+              </div>
+            )}
+          </>
+        )}
         {tab === "chart" && edgeTime && (
           <div className="m-time-edge" data-time-edge style={{ background: chartPalette(scheme).background, color: chartPalette(scheme).text }} aria-hidden="true">{edgeTime}</div>
         )}
@@ -1208,8 +1551,8 @@ export function MobileChart() {
             <button type="button" className="m-tool" aria-label={toolbarOpen ? "Collapse drawing tools" : "Expand drawing tools"} title={toolbarOpen ? "Collapse" : "Expand"} onClick={toggleToolbar}>
               <span aria-hidden="true">{toolbarOpen ? "⌃" : "⌄"}</span>
             </button>
-            {toolbarOpen && TOOLS.map((item) => (
-              <button key={item.id} type="button" className={`m-tool ${tool === item.id ? "is-on" : ""}`} data-tool={item.id} aria-label={item.label} aria-pressed={tool === item.id} title={item.label} onClick={() => { setTool(item.id); setDraft(null); setPreview(null); }}>
+            {toolbarOpen && MOBILE_TOOLS.map((item) => (
+              <button key={item.id} type="button" className={`m-tool ${tool === item.id ? "is-on" : ""}`} data-tool={item.id} aria-label={item.label} aria-pressed={tool === item.id} title={item.label} onClick={() => onPickTool(item.id)}>
                 <ToolGlyph tool={item.id} />
               </button>
             ))}

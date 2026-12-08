@@ -78,6 +78,10 @@ test("key-level toggles default to liquidation clusters only and stored choices 
     { walls: true, clusters: true, maxPain: false },
   );
   assert.deepEqual(readMobileKeyLevelToggles({ getItem: () => { throw new Error("denied"); } }), MOBILE_KEY_LEVEL_DEFAULTS);
+  assert.deepEqual(readMobileKeyLevelToggles({ getItem: () => "not-json" }), MOBILE_KEY_LEVEL_DEFAULTS);
+  assert.deepEqual(readMobileKeyLevelToggles({ getItem: () => "null" }), MOBILE_KEY_LEVEL_DEFAULTS);
+  assert.deepEqual(readMobileKeyLevelToggles({ getItem: () => "[]" }), MOBILE_KEY_LEVEL_DEFAULTS);
+  assert.equal(readMobileKeyLevelToggles({ getItem: () => "{\"clusters\":\"yes\",\"walls\":1}" }).clusters, true);
   const saved = new Map();
   const storage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   writeMobileKeyLevelToggles(storage, { walls: true, clusters: true, maxPain: false });
