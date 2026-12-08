@@ -991,7 +991,6 @@ export function MobileChart() {
   }, [showLiq, symbol]);
 
   useEffect(() => {
-    if (!symbolReady) return;
     if (!showWalls && !showClusters && !showMaxPain) return;
     let active = true;
     const load = () => {
@@ -1007,10 +1006,9 @@ export function MobileChart() {
     void load();
     const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, [showWalls, showClusters, showMaxPain, symbol, symbolReady]);
+  }, [showWalls, showClusters, showMaxPain, symbol]);
 
   useEffect(() => {
-    if (!symbolReady) return;
     if (!liqClusterAlertsOn || showWalls || showClusters || showMaxPain) return;
     let active = true;
     const load = () => {
@@ -1026,7 +1024,7 @@ export function MobileChart() {
     void load();
     const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, [liqClusterAlertsOn, showWalls, showClusters, showMaxPain, symbol, symbolReady]);
+  }, [liqClusterAlertsOn, showWalls, showClusters, showMaxPain, symbol]);
 
   useEffect(() => {
     liqFiredRef.current = readFiredLiqLevels(window.localStorage);
