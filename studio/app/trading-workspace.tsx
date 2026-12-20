@@ -138,6 +138,7 @@ import { ZONE_ALERT_LABEL, alertsApi } from "@/lib/alerts/client.ts";
 import { ExitReplayIcon, PauseIcon, PlayIcon, ReplayIcon, StepBackIcon, StepForwardIcon } from "@/components/replay-icons";
 import { REPLAY_EXIT_LABEL, REPLAY_PICK_HINT, REPLAY_TOOLTIP, REPLAY_TOOLTIP_ON, REPLAY_SPEEDS, replayCutoffMs, replayStepFromKey, replayStepMs, stepReplayCursor, sliceReplayCandles, snapReplayStart, type ReplaySpeed, type ReplayState } from "@/lib/replay/replay-state.ts";
 import { REPLAY_OUT_OF_RANGE } from "@/lib/replay/liq-replay.ts";
+import { readWorkspaceSymbolParam, subscribeWorkspaceSymbolParam } from "@/lib/news/chart-symbol.ts";
 import { savePineSource, usePineSource } from "./pine-source";
 
 type Candle = CandlestickData<Time> & { volume?: number };
@@ -339,7 +340,10 @@ export function TradingWorkspace() {
   const drawingMarketRef = useRef<ChartDrawingMarket>(chartDrawingMarket("BTCUSDT"));
   const candleTimesRef = useRef<number[]>([]);
   const activeDrawingToolRef = useRef<DrawingTool>("select");
-  const [symbol, setSymbol] = useState("BTCUSDT");
+  const urlSymbol = useSyncExternalStore(subscribeWorkspaceSymbolParam, readWorkspaceSymbolParam, () => null);
+  const [pickedSymbol, setPickedSymbol] = useState<string | null>(null);
+  const symbol = pickedSymbol ?? urlSymbol ?? "BTCUSDT";
+  const setSymbol = setPickedSymbol;
   const [marketCatalog, setMarketCatalog] = useState<MarketOption[]>(() => fallbackCatalog() as MarketOption[]);
   const [symbolSearchOpen, setSymbolSearchOpen] = useState(false);
   const [sourcesSheetOpen, setSourcesSheetOpen] = useState(false);
@@ -1953,7 +1957,7 @@ export function TradingWorkspace() {
       <header className="topbar">
         <div className="brand"><span className="brand-mark">TH</span><span>Trading Hub</span><small>crypto workspace</small></div>
         <button className="market-switcher" aria-label="Search symbols (Cmd/Ctrl+K)" title="Search symbols (Cmd/Ctrl+K)" onClick={() => setSymbolSearchOpen(true)}><span className="coin-badge">{symbol === "BTCUSDT" ? "₿" : symbol.slice(0, 1)}</span><span className="market-copy"><strong>{symbol.replace("USDT", " / USDT")}</strong><span>Perpetual · {venueLabel(chartVenue)}</span></span><span className="market-chevron">⌄</span></button>
-        <div className="top-actions"><nav className="desk-nav" aria-label="Data pages"><Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link><Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link><Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link><Link prefetch={false} className="desk-link" href="/settings">Settings</Link></nav><button className="ai-button" onClick={() => toggleWorkspacePanel("ai")}><span>✦</span> AI Analyst <em>BYOK</em></button><button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button><LayoutMenu key={layoutMenuNonce} tree={layoutTree} onTogglePanel={toggleWorkspacePanel} onPreset={(name) => commitWorkspacePreset(name)} onReset={() => commitWorkspacePreset("default-desk")} /></div>
+        <div className="top-actions"><nav className="desk-nav" aria-label="Data pages"><Link prefetch={false} className="desk-link" href="/news" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); window.location.assign("/news"); }}>News</Link><Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link><Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link><Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link><Link prefetch={false} className="desk-link" href="/settings">Settings</Link></nav><button className="ai-button" onClick={() => toggleWorkspacePanel("ai")}><span>✦</span> AI Analyst <em>BYOK</em></button><button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button><LayoutMenu key={layoutMenuNonce} tree={layoutTree} onTogglePanel={toggleWorkspacePanel} onPreset={(name) => commitWorkspacePreset(name)} onReset={() => commitWorkspacePreset("default-desk")} /></div>
       </header>
 
       <section className="workspace">
