@@ -69,7 +69,17 @@ test.describe("desktop tiling workspace", () => {
     const host = await page.getByTestId("tile-workspace").boundingBox();
     expect(host).toBeTruthy();
     assertFlush(await panelBoxes(page), host!);
-    await page.screenshot({ path: path.join(ARTIFACTS, "tiling-default-desk.png"), fullPage: true });
+    await expect(page.locator('[data-panel-id="advanced"]')).toBeVisible();
+    await expect(page.locator('[data-panel-id="alerts"]')).toBeVisible();
+    await expect(page.locator('[data-testid="tile-panel"]')).toHaveCount(4);
+    await expect(page.locator(".left-rail")).toBeVisible();
+    await expect(page.locator(".topbar")).toBeVisible();
+    await expect(page.locator(".chart-toolbar")).toBeVisible();
+    for (const selector of [".topbar", ".left-rail", ".chart-toolbar", '[data-panel-id="chart"]', '[data-panel-id="pine"]', '[data-panel-id="advanced"]', '[data-panel-id="alerts"]']) {
+      const border = await page.locator(selector).first().evaluate((node) => getComputedStyle(node).borderTopWidth);
+      expect(Number.parseFloat(border)).toBeGreaterThanOrEqual(1.5);
+    }
+    await page.screenshot({ path: path.join(ARTIFACTS, "tiling-default-desk-v2.png"), fullPage: true });
 
     await page.getByTestId("layout-menu-button").click();
     await page.locator('[data-layout-preset="pure-chart"]').click();
@@ -79,7 +89,7 @@ test.describe("desktop tiling workspace", () => {
     expect(chart && workspace).toBeTruthy();
     expect(Math.abs(chart!.width - workspace!.width)).toBeLessThan(2);
     expect(Math.abs(chart!.height - workspace!.height)).toBeLessThan(2);
-    await page.screenshot({ path: path.join(ARTIFACTS, "tiling-pure-chart.png"), fullPage: true });
+    await page.screenshot({ path: path.join(ARTIFACTS, "tiling-pure-chart-v2.png"), fullPage: true });
   });
 
   test("adding a panel from the layout menu tiles it cleanly", async ({ page }) => {
@@ -101,7 +111,7 @@ test.describe("desktop tiling workspace", () => {
 
   test("dragging a right-side panel header docks it to the bottom of the chart", async ({ page }) => {
     await openWorkspace(page);
-    const header = page.locator('[data-panel-id="derivatives"] [data-testid="tile-panel-header"]');
+    const header = page.locator('[data-panel-id="advanced"] [data-testid="tile-panel-header"]');
     const chart = page.locator('[data-panel-id="chart"]');
     const headerBox = await header.boundingBox();
     const chartBox = await chart.boundingBox();
@@ -110,13 +120,13 @@ test.describe("desktop tiling workspace", () => {
     await page.mouse.down();
     await page.mouse.move(chartBox!.x + chartBox!.width / 2, chartBox!.y + chartBox!.height - 12, { steps: 16 });
     await expect(page.getByTestId("drop-preview")).toBeVisible();
-    await page.screenshot({ path: path.join(ARTIFACTS, "tiling-drag-dock-preview.png"), fullPage: true });
+    await page.screenshot({ path: path.join(ARTIFACTS, "tiling-drag-dock-preview-v2.png"), fullPage: true });
     await page.mouse.up();
     await expect(page.getByTestId("drop-preview")).toHaveCount(0);
     const afterChart = await chart.boundingBox();
-    const afterDeriv = await page.locator('[data-panel-id="derivatives"]').boundingBox();
-    expect(afterChart && afterDeriv).toBeTruthy();
-    expect(afterDeriv!.y).toBeGreaterThan(afterChart!.y + afterChart!.height - 8);
+    const afterAdvanced = await page.locator('[data-panel-id="advanced"]').boundingBox();
+    expect(afterChart && afterAdvanced).toBeTruthy();
+    expect(afterAdvanced!.y).toBeGreaterThan(afterChart!.y + afterChart!.height - 8);
     const host = await page.getByTestId("tile-workspace").boundingBox();
     assertFlush(await panelBoxes(page), host!);
   });

@@ -449,12 +449,10 @@ test("the route delegates to the server loader and the card stays inside the rig
   assert.match(server, /redirect:\s*"manual"/);
   assert.match(server, /response\.status >= 300 && response\.status < 400/);
 
-  assert.match(workspace, /title="Options expiry"/);
-  assert.match(workspace, /storageKey=\{OPTIONS_SECTION_KEY\}/);
+  assert.match(workspace, /data-advanced-tab="options"/);
   assert.match(workspace, /<OptionsExpiryCard \/>/);
   assert.equal(workspace.split("<OptionsExpiryCard").length - 1, 1);
-  assert.match(workspace, /const OPTIONS_SECTION_KEY = "th-section-options-expiry-open"/);
-  assert.match(workspace, /case "options":/);
+  assert.match(workspace, /case "advanced":/);
   assert.doesNotMatch(card, /deribit\.com|chartHost|chartRef|createChart|fitChartView/);
   assert.match(card, /\/api\/options-oi\?/);
   assert.match(card, /className="options-icon-button"/);

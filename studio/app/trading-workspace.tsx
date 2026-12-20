@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
 import {
   BaselineSeries, CandlestickSeries, ColorType, createChart, CrosshairMode, createSeriesMarkers, HistogramSeries, LineSeries, LineStyle, LineType,
@@ -266,57 +266,8 @@ function isTextEditingElement(target: EventTarget | null): boolean {
   return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
-const DERIVATIVES_SECTION_KEY = "th-section-derivatives-open";
-const OPTIONS_SECTION_KEY = "th-section-options-expiry-open";
-const ORDER_FLOW_SECTION_KEY = "th-section-order-flow-open";
-
-const ALERTS_SECTION_KEY = "th-section-alerts-open";
-
-/** Sections start expanded; before pane prefs are live (SSR + hydration) every section renders open. */
-function readLiveSectionOpen(key: string): boolean {
-  if (!panePrefsAreLive()) return true;
-  return readStoredFlag(window.localStorage, key, true);
-}
-
 function shortCopy(value: string | null | undefined, fallback = ""): string {
   return sanitizeMarketCopy(value) || fallback;
-}
-
-function SideSection({
-  title,
-  storageKey,
-  extra,
-  badge,
-  children,
-}: {
-  title: string;
-  storageKey: string;
-  extra?: ReactNode;
-  /** Shown next to the title while collapsed (e.g. active alert count). */
-  badge?: ReactNode;
-  children: ReactNode;
-}) {
-  const open = useSyncExternalStore(subscribePanePrefs, () => readLiveSectionOpen(storageKey), () => true);
-  const toggle = useCallback(() => {
-    writeStoredFlag(window.localStorage, storageKey, !readStoredFlag(window.localStorage, storageKey, true));
-    notifyPanePrefs();
-  }, [storageKey]);
-  const panelId = `${storageKey}-body`;
-  return (
-    <section className={`side-section${open ? "" : " collapsed"}`} data-section-key={storageKey}>
-      <div className="section-title-row">
-        <h3 className="section-kicker">
-          <button type="button" className="section-toggle" aria-expanded={open} aria-controls={panelId} title={open ? `Collapse ${title}` : `Expand ${title}`} onClick={toggle}>
-            <span className={`section-chevron${open ? " open" : ""}`} aria-hidden="true">›</span>
-            <span className="section-toggle-label">{title}</span>
-            {badge != null && !open ? <span className="section-badge">{badge}</span> : null}
-          </button>
-        </h3>
-        {extra}
-      </div>
-      <div id={panelId} hidden={!open}>{children}</div>
-    </section>
-  );
 }
 
 function useStoredFlag(key: string): [boolean, (next: boolean | ((current: boolean) => boolean)) => void] {
@@ -428,6 +379,7 @@ export function TradingWorkspace() {
   const largeOrdersPanelOpen = openPanelIds.includes("large-orders");
   const theme = useSyncExternalStore(subscribeTheme, currentDocumentTheme, (): ThemeName => "dark");
   const [activeTab, setActiveTab] = useState<"pine" | "console">("pine");
+  const [advancedTab, setAdvancedTab] = useState<"derivatives" | "options" | "order-flow">("derivatives");
   const pine = usePineSource();
   const [consoleText, setConsoleText] = useState("Ready. Pine Script v5 subset loaded.");
   const [consoleKind, setConsoleKind] = useState<"normal" | "success" | "error">("normal");
@@ -1905,69 +1857,67 @@ export function TradingWorkspace() {
             </div>
           </>
         );
-      case "derivatives":
+      case "advanced":
         return (
-          <SideSection
-            title="Derivatives pulse"
-            storageKey={DERIVATIVES_SECTION_KEY}
-            extra={<select aria-label="Derivatives exchange" value={derivativesExchange} onChange={(event) => { const venue = event.target.value; if (isMarketVenue(venue)) setDerivativesExchange(venue); }}>{venueOptions()}</select>}
-          >
-            <div className="metric-grid">
-              <button type="button" className={`metric-card pane-toggle ${showOiPane ? "active" : ""}`} aria-label="Toggle open interest pane" aria-pressed={showOiPane} title={showOiPane ? "Hide open interest pane" : "Show open interest pane"} onClick={() => setShowOiPane((value) => !value)}>
-                <span>Open interest</span>
-                <strong>${formatCompact(derivatives?.openInterestValue ?? null)}</strong>
-                <small>{formatCompact(derivatives?.openInterestAmount ?? null)} {symbol.replace("USDT", "")}</small>
-              </button>
-              <div className="metric-card"><span>Funding / 8h</span><strong className={(derivatives?.fundingRate ?? 0) >= 0 ? "positive" : "negative"}>{derivatives?.fundingRate == null ? "—" : `${(derivatives.fundingRate * 100).toFixed(4)}%`}</strong><small>{derivatives?.nextFundingTimestamp ? `Next ${new Date(derivatives.nextFundingTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Current rate"}</small></div>
-              <div className="metric-card"><span>Mark price</span><strong>{fmtPrice(derivatives?.markPrice ?? null)}</strong><small>Fair price</small></div>
-              <div className="metric-card"><span>Basis</span><strong className={((derivatives?.markPrice ?? 0) - (derivatives?.indexPrice ?? 0)) >= 0 ? "positive" : "negative"}>{derivatives?.markPrice && derivatives?.indexPrice ? `${(((derivatives.markPrice - derivatives.indexPrice) / derivatives.indexPrice) * 100).toFixed(3)}%` : "—"}</strong><small>Mark vs index</small></div>
+          <div className="advanced-panel">
+            <div className="advanced-tabs" role="tablist" aria-label="Advanced sections">
+              <button type="button" role="tab" data-advanced-tab="derivatives" aria-selected={advancedTab === "derivatives"} className={advancedTab === "derivatives" ? "active" : ""} onClick={() => setAdvancedTab("derivatives")}>Derivatives</button>
+              <button type="button" role="tab" data-advanced-tab="options" aria-selected={advancedTab === "options"} className={advancedTab === "options" ? "active" : ""} onClick={() => setAdvancedTab("options")}>Options</button>
+              <button type="button" role="tab" data-advanced-tab="order-flow" aria-selected={advancedTab === "order-flow"} className={advancedTab === "order-flow" ? "active" : ""} onClick={() => setAdvancedTab("order-flow")}>Order Flow</button>
+              {advancedTab === "derivatives" ? <select aria-label="Derivatives exchange" value={derivativesExchange} onChange={(event) => { const venue = event.target.value; if (isMarketVenue(venue)) setDerivativesExchange(venue); }}>{venueOptions()}</select> : null}
             </div>
-            <div className="data-source"><span>{derivativesNotice || "Pine: open_interest · funding_rate · cvd_perp"}</span><code>CCXT · {derivatives?.exchange || derivativesExchange}</code></div>
-          </SideSection>
-        );
-      case "options":
-        return (
-          <SideSection title="Options expiry" storageKey={OPTIONS_SECTION_KEY}>
-            <OptionsExpiryCard />
-          </SideSection>
-        );
-      case "order-flow":
-        return (
-          <SideSection title="Order flow" storageKey={ORDER_FLOW_SECTION_KEY}>
-            <div className="metric-grid">
-              <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
-                <span>Perp CVD</span>
-                <strong className={signedClass(cvd?.perp.available ? cvd.perp.cvd : null)}>{cvd?.perp.available ? formatSigned(cvd.perp.cvd) : "—"}</strong>
-                <small>{cvd?.perp.available ? summarizeCvdWindow(cvd.perp) : shortCopy(cvd?.perp.reason, "No perp trades")}</small>
-                {cvd?.perp.available && <CvdSpark bars={cvd.perp.spark.length > 1 ? cvd.perp.spark : cvd.perp.bars} />}
-              </button>
-              <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
-                <span>Spot CVD</span>
-                <strong className={signedClass(cvd?.spot.available ? cvd.spot.cvd : null)}>{cvd?.spot.available ? formatSigned(cvd.spot.cvd) : "—"}</strong>
-                <small>{cvd?.spot.available ? summarizeCvdWindow(cvd.spot) : shortCopy(cvd?.spot.reason, "No spot trades")}</small>
-                {cvd?.spot.available && <CvdSpark bars={cvd.spot.spark.length > 1 ? cvd.spot.spark : cvd.spot.bars} />}
-              </button>
-              <div className="metric-card">
-                <span>Futures − spot</span>
-                <strong className={signedClass(cvd?.comparison.perpMinusSpotDelta ?? null)}>{formatSigned(cvd?.comparison.perpMinusSpotDelta ?? null)}</strong>
-                <small>{cvd?.comparison.available ? "CVD spread · base size" : "Comparison unavailable"}</small>
+            <div className="advanced-tab-body" hidden={advancedTab !== "derivatives"}>
+              <div className="metric-grid">
+                <button type="button" className={`metric-card pane-toggle ${showOiPane ? "active" : ""}`} aria-label="Toggle open interest pane" aria-pressed={showOiPane} title={showOiPane ? "Hide open interest pane" : "Show open interest pane"} onClick={() => setShowOiPane((value) => !value)}>
+                  <span>Open interest</span>
+                  <strong>${formatCompact(derivatives?.openInterestValue ?? null)}</strong>
+                  <small>{formatCompact(derivatives?.openInterestAmount ?? null)} {symbol.replace("USDT", "")}</small>
+                </button>
+                <div className="metric-card"><span>Funding / 8h</span><strong className={(derivatives?.fundingRate ?? 0) >= 0 ? "positive" : "negative"}>{derivatives?.fundingRate == null ? "—" : `${(derivatives.fundingRate * 100).toFixed(4)}%`}</strong><small>{derivatives?.nextFundingTimestamp ? `Next ${new Date(derivatives.nextFundingTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Current rate"}</small></div>
+                <div className="metric-card"><span>Mark price</span><strong>{fmtPrice(derivatives?.markPrice ?? null)}</strong><small>Fair price</small></div>
+                <div className="metric-card"><span>Basis</span><strong className={((derivatives?.markPrice ?? 0) - (derivatives?.indexPrice ?? 0)) >= 0 ? "positive" : "negative"}>{derivatives?.markPrice && derivatives?.indexPrice ? `${(((derivatives.markPrice - derivatives.indexPrice) / derivatives.indexPrice) * 100).toFixed(3)}%` : "—"}</strong><small>Mark vs index</small></div>
               </div>
-              <div className="metric-card">
-                <span>Force source</span>
-                <strong>{cvd?.comparison.dominantBook === "perp" ? "Perps" : cvd?.comparison.dominantBook === "spot" ? "Spot" : cvd?.comparison.dominantBook === "balanced" ? "Balanced" : "—"}</strong>
-                <small>Perp {cvd?.comparison.perpAggression ?? "—"} · spot {cvd?.comparison.spotAggression ?? "—"}</small>
-              </div>
+              <div className="data-source"><span>{derivativesNotice || "Pine: open_interest · funding_rate · cvd_perp"}</span><code>CCXT · {derivatives?.exchange || derivativesExchange}</code></div>
             </div>
-            <p className="force-read">{shortCopy(cvd?.comparison.interpretation, cvd ? "Waiting for public trades." : (cvdError || "Waiting for public trades."))}</p>
-            {cvd?.notice ? <p className="force-read muted">{shortCopy(cvd.notice)}</p> : null}
-            <div className="data-source"><span>CVD from public trades</span><code>{venueLabel(cvd?.venue || derivativesExchange)} · {INTERVALS.find((item) => item.value === interval)?.label}</code></div>
-          </SideSection>
+            <div className="advanced-tab-body" hidden={advancedTab !== "options"}>
+              <OptionsExpiryCard />
+            </div>
+            <div className="advanced-tab-body" hidden={advancedTab !== "order-flow"}>
+              <div className="metric-grid">
+                <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
+                  <span>Perp CVD</span>
+                  <strong className={signedClass(cvd?.perp.available ? cvd.perp.cvd : null)}>{cvd?.perp.available ? formatSigned(cvd.perp.cvd) : "—"}</strong>
+                  <small>{cvd?.perp.available ? summarizeCvdWindow(cvd.perp) : shortCopy(cvd?.perp.reason, "No perp trades")}</small>
+                  {cvd?.perp.available && <CvdSpark bars={cvd.perp.spark.length > 1 ? cvd.perp.spark : cvd.perp.bars} />}
+                </button>
+                <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
+                  <span>Spot CVD</span>
+                  <strong className={signedClass(cvd?.spot.available ? cvd.spot.cvd : null)}>{cvd?.spot.available ? formatSigned(cvd.spot.cvd) : "—"}</strong>
+                  <small>{cvd?.spot.available ? summarizeCvdWindow(cvd.spot) : shortCopy(cvd?.spot.reason, "No spot trades")}</small>
+                  {cvd?.spot.available && <CvdSpark bars={cvd.spot.spark.length > 1 ? cvd.spot.spark : cvd.spot.bars} />}
+                </button>
+                <div className="metric-card">
+                  <span>Futures − spot</span>
+                  <strong className={signedClass(cvd?.comparison.perpMinusSpotDelta ?? null)}>{formatSigned(cvd?.comparison.perpMinusSpotDelta ?? null)}</strong>
+                  <small>{cvd?.comparison.available ? "CVD spread · base size" : "Comparison unavailable"}</small>
+                </div>
+                <div className="metric-card">
+                  <span>Force source</span>
+                  <strong>{cvd?.comparison.dominantBook === "perp" ? "Perps" : cvd?.comparison.dominantBook === "spot" ? "Spot" : cvd?.comparison.dominantBook === "balanced" ? "Balanced" : "—"}</strong>
+                  <small>Perp {cvd?.comparison.perpAggression ?? "—"} · spot {cvd?.comparison.spotAggression ?? "—"}</small>
+                </div>
+              </div>
+              <p className="force-read">{shortCopy(cvd?.comparison.interpretation, cvd ? "Waiting for public trades." : (cvdError || "Waiting for public trades."))}</p>
+              {cvd?.notice ? <p className="force-read muted">{shortCopy(cvd.notice)}</p> : null}
+              <div className="data-source"><span>CVD from public trades</span><code>{venueLabel(cvd?.venue || derivativesExchange)} · {INTERVALS.find((item) => item.value === interval)?.label}</code></div>
+            </div>
+          </div>
         );
       case "alerts":
         return (
-          <SideSection title="Alerts" storageKey={ALERTS_SECTION_KEY} badge={alertFeed.alerts.filter((a) => a.status === "active").length || null}>
+          <div className="alerts-panel-body">
             <AlertManager feed={alertFeed} onCreate={() => setShowAlertForm(true)} />
-          </SideSection>
+          </div>
         );
       case "ai":
         return <AiAnalystDrawer open onClose={() => toggleWorkspacePanel("ai")} snapshot={aiSnapshot as Parameters<typeof AiAnalystDrawer>[0]["snapshot"]} />;

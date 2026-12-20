@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   LAYOUT_STORAGE_KEY,
+  LAYOUT_STORAGE_KEY_V1,
   LAYOUT_VERSION,
   PANEL_IDS,
   addPanel,
@@ -45,9 +46,12 @@ function col(id, ratio, first, second) {
 const BOUNDS = { x: 0, y: 0, w: 1000, h: 800 };
 
 test("panel registry lists every workspace tool", () => {
-  for (const id of ["chart", "pine", "derivatives", "options", "order-flow", "alerts", "ai", "liq-breaks", "key-levels", "large-orders"]) {
+  for (const id of ["chart", "pine", "advanced", "alerts", "ai", "liq-breaks", "key-levels", "large-orders"]) {
     assert.ok(PANEL_IDS.includes(id), id);
   }
+  assert.equal(PANEL_IDS.includes("derivatives"), false);
+  assert.equal(PANEL_IDS.includes("options"), false);
+  assert.equal(PANEL_IDS.includes("order-flow"), false);
 });
 
 test("pure chart preset is a single full-viewport leaf", () => {
@@ -59,37 +63,42 @@ test("pure chart preset is a single full-viewport leaf", () => {
   assert.deepEqual(rects.leaves[0].rect, BOUNDS);
 });
 
-test("default desk tiles chart, pine, and analytics with no gaps or overlaps", () => {
+test("default desk tiles chart, terminal, advanced, and alerts with no gaps or overlaps", () => {
   const tree = defaultDeskLayout();
   const ids = collectPanelIds(tree);
-  for (const id of ["chart", "pine", "derivatives", "options", "order-flow", "alerts"]) {
-    assert.ok(ids.includes(id), id);
-  }
+  assert.deepEqual(ids, ["chart", "pine", "advanced", "alerts"]);
   const { leaves } = layoutRects(tree, BOUNDS);
-  assert.equal(leaves.length, ids.length);
+  assert.equal(leaves.length, 4);
   assertNoGapsOrOverlaps(leaves.map((leafRect) => leafRect.rect), BOUNDS);
+  const chart = leaves.find((item) => item.panelId === "chart").rect;
+  const pine = leaves.find((item) => item.panelId === "pine").rect;
+  const advanced = leaves.find((item) => item.panelId === "advanced").rect;
+  const alerts = leaves.find((item) => item.panelId === "alerts").rect;
+  assert.ok(pine.y >= chart.y + chart.h - 0.5, "terminal sits below chart");
+  assert.ok(advanced.x >= chart.x + chart.w - 0.5, "advanced sits right of chart");
+  assert.ok(alerts.y >= advanced.y + advanced.h - 0.5, "alerts sits below advanced");
 });
 
 test("docking on left/right/top/bottom splits the target and keeps tiles flush", () => {
   let tree = leaf("chart");
   tree = dockPanel(tree, "pine", { kind: "panel", panelId: "chart", edge: "bottom" });
-  tree = dockPanel(tree, "derivatives", { kind: "panel", panelId: "chart", edge: "right" });
-  tree = dockPanel(tree, "alerts", { kind: "panel", panelId: "derivatives", edge: "top" });
-  tree = dockPanel(tree, "options", { kind: "viewport", edge: "left" });
+  tree = dockPanel(tree, "advanced", { kind: "panel", panelId: "chart", edge: "right" });
+  tree = dockPanel(tree, "alerts", { kind: "panel", panelId: "advanced", edge: "top" });
+  tree = dockPanel(tree, "ai", { kind: "viewport", edge: "left" });
   const ids = collectPanelIds(tree);
-  assert.deepEqual(ids.sort(), ["alerts", "chart", "derivatives", "options", "pine"].sort());
+  assert.deepEqual(ids.sort(), ["advanced", "ai", "alerts", "chart", "pine"].sort());
   const { leaves } = layoutRects(tree, BOUNDS);
   assertNoGapsOrOverlaps(leaves.map((item) => item.rect), BOUNDS);
 
   const chart = leaves.find((item) => item.panelId === "chart").rect;
   const pine = leaves.find((item) => item.panelId === "pine").rect;
-  const derivatives = leaves.find((item) => item.panelId === "derivatives").rect;
+  const advanced = leaves.find((item) => item.panelId === "advanced").rect;
   const alerts = leaves.find((item) => item.panelId === "alerts").rect;
-  const options = leaves.find((item) => item.panelId === "options").rect;
+  const ai = leaves.find((item) => item.panelId === "ai").rect;
   assert.ok(pine.y >= chart.y + chart.h - 0.5, "pine sits below chart");
-  assert.ok(derivatives.x >= chart.x + chart.w - 0.5, "derivatives sits right of chart");
-  assert.ok(alerts.y + alerts.h <= derivatives.y + 0.5, "alerts sits above derivatives");
-  assert.ok(options.x + options.w <= Math.min(chart.x, pine.x) + 0.5, "options docks to the viewport left");
+  assert.ok(advanced.x >= chart.x + chart.w - 0.5, "advanced sits right of chart");
+  assert.ok(alerts.y + alerts.h <= advanced.y + 0.5, "alerts sits above advanced");
+  assert.ok(ai.x + ai.w <= Math.min(chart.x, pine.x) + 0.5, "ai docks to the viewport left");
 });
 
 test("closing a panel expands neighbors to fill the freed space", () => {
@@ -102,7 +111,7 @@ test("closing a panel expands neighbors to fill the freed space", () => {
   const pineGoneBottom = Math.max(...leaves.filter((item) => item.rect.x < chart.x + chart.w - 1).map((item) => item.rect.y + item.rect.h));
   assert.ok(Math.abs(chart.y + chart.h - pineGoneBottom) < 1 || chart.h > 500, "chart grows after pine closes");
 
-  for (const id of ["derivatives", "options", "order-flow", "alerts"]) tree = closePanel(tree, id);
+  for (const id of ["advanced", "alerts"]) tree = closePanel(tree, id);
   const afterRight = layoutRects(tree, BOUNDS);
   assertNoGapsOrOverlaps(afterRight.leaves.map((item) => item.rect), BOUNDS);
   const grown = afterRight.leaves.find((item) => item.panelId === "chart").rect;
@@ -128,13 +137,13 @@ test("adding an already-open panel is a no-op; unknown ids are rejected", () => 
 });
 
 test("edge resize moves a split and clamps to panel minimums", () => {
-  const tree = row("s1", 0.7, leaf("chart"), leaf("derivatives"));
+  const tree = row("s1", 0.7, leaf("chart"), leaf("advanced"));
   const grown = resizeSplit(tree, "s1", 0.85, BOUNDS);
   assert.ok(grown.ratio > 0.7);
   const tooFar = resizeSplit(tree, "s1", 0.99, BOUNDS);
   const { leaves } = layoutRects(tooFar, BOUNDS);
-  const derivatives = leaves.find((item) => item.panelId === "derivatives").rect;
-  assert.ok(derivatives.w >= 180, `derivatives stayed usable, got ${derivatives.w}`);
+  const advanced = leaves.find((item) => item.panelId === "advanced").rect;
+  assert.ok(advanced.w >= 180, `advanced stayed usable, got ${advanced.w}`);
   const tooSmall = resizeSplit(tree, "s1", 0.01, BOUNDS);
   const chart = layoutRects(tooSmall, BOUNDS).leaves.find((item) => item.panelId === "chart").rect;
   assert.ok(chart.w >= 280, `chart stayed usable, got ${chart.w}`);
@@ -145,17 +154,17 @@ test("corner resize changes width and height together and keeps neighbors flush"
     "v",
     0.7,
     col("h", 0.7, leaf("chart"), leaf("pine")),
-    col("h2", 0.5, leaf("derivatives"), leaf("alerts")),
+    col("h2", 0.5, leaf("advanced"), leaf("alerts")),
   );
   const next = resizeCorner(tree, { verticalSplitId: "v", horizontalSplitId: "h", ratioX: 0.55, ratioY: 0.5 }, BOUNDS);
   const { leaves } = layoutRects(next, BOUNDS);
   assertNoGapsOrOverlaps(leaves.map((item) => item.rect), BOUNDS);
   const chart = leaves.find((item) => item.panelId === "chart").rect;
   const pine = leaves.find((item) => item.panelId === "pine").rect;
-  const derivatives = leaves.find((item) => item.panelId === "derivatives").rect;
+  const advanced = leaves.find((item) => item.panelId === "advanced").rect;
   assert.ok(chart.w < 700, "chart narrowed");
   assert.ok(chart.h < 560, "chart shortened");
-  assert.ok(Math.abs(chart.x + chart.w - derivatives.x) < 1, "chart and derivatives stay flush");
+  assert.ok(Math.abs(chart.x + chart.w - advanced.x) < 1, "chart and advanced stay flush");
   assert.ok(Math.abs(chart.y + chart.h - pine.y) < 1, "chart and pine stay flush");
   assert.ok(chart.w >= 280 && chart.h >= 180);
 });
@@ -165,7 +174,7 @@ test("listSplitters reports edge handles and corner intersections", () => {
     "v",
     0.7,
     col("h", 0.7, leaf("chart"), leaf("pine")),
-    leaf("derivatives"),
+    leaf("advanced"),
   );
   const splitters = listSplitters(tree, BOUNDS);
   assert.ok(splitters.edges.some((edge) => edge.splitId === "v" && edge.dir === "row"));
@@ -175,8 +184,28 @@ test("listSplitters reports edge handles and corner intersections", () => {
 
 test("presets replace the tree", () => {
   assert.deepEqual(collectPanelIds(applyPreset("pure-chart")), ["chart"]);
-  assert.ok(collectPanelIds(applyPreset("default-desk")).includes("pine"));
+  assert.deepEqual(collectPanelIds(applyPreset("default-desk")), ["chart", "pine", "advanced", "alerts"]);
   assert.deepEqual(collectPanelIds(applyPreset("nope")), collectPanelIds(defaultDeskLayout()));
+});
+
+test("v1 layouts migrate to the v2 default desk and persist under the v2 key", () => {
+  assert.equal(LAYOUT_VERSION, 2);
+  assert.equal(LAYOUT_STORAGE_KEY, "th-workspace-layout-v2");
+  const v1Desk = {
+    version: 1,
+    preset: "default-desk",
+    tree: row("split-root", 0.76, col("split-main", 0.7, leaf("chart"), leaf("pine")), leaf("derivatives")),
+  };
+  const storage = memoryStorage({ [LAYOUT_STORAGE_KEY_V1]: JSON.stringify(v1Desk) });
+  const migrated = readWorkspaceLayout(storage);
+  assert.deepEqual(collectPanelIds(migrated.tree), ["chart", "pine", "advanced", "alerts"]);
+  writeWorkspaceLayout(storage, migrated.tree, "default-desk");
+  assert.equal(JSON.parse(storage.getItem(LAYOUT_STORAGE_KEY)).version, 2);
+
+  const v1Pure = memoryStorage({
+    [LAYOUT_STORAGE_KEY_V1]: JSON.stringify({ version: 1, preset: "pure-chart", tree: leaf("chart") }),
+  });
+  assert.deepEqual(collectPanelIds(readWorkspaceLayout(v1Pure).tree), ["chart"]);
 });
 
 test("layout persistence round-trips and fails closed on corrupt or unknown data", () => {

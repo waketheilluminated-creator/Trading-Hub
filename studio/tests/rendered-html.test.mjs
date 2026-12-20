@@ -56,8 +56,8 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /<title>Trading Hub — Live crypto charting<\/title>/i);
   assert.match(html, /Trading Hub/);
   assert.doesNotMatch(html, /πlab|pi lab|Pine Studio/i);
-  assert.match(html, /Derivatives pulse/);
-  assert.match(html, /Order flow/);
+  assert.match(html, /data-advanced-tab="derivatives"/);
+  assert.match(html, /Order Flow/);
   assert.match(html, /Perp CVD/);
   assert.match(html, /Spot CVD/);
   assert.match(html, /Toggle CVD pane/);
@@ -103,22 +103,15 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /data-testid="tile-workspace"/);
   assert.match(html, /data-panel-id="chart"/);
   assert.match(html, /data-panel-id="pine"/);
-  assert.match(html, /data-panel-id="derivatives"/);
+  assert.match(html, /data-panel-id="advanced"/);
+  assert.match(html, /data-panel-id="alerts"/);
+  assert.doesNotMatch(html, /data-panel-id="derivatives"/);
   assert.match(buttonOpeningTag(html, "Layout"), /aria-haspopup="menu"/);
-  // TH-UI-09: analytics tools keep demoted h3 subsection headings inside their tiles.
-  assert.equal((html.match(/<h3 class="section-kicker">/g) ?? []).length, 4);
-  assert.doesNotMatch(html, /<h2 class="section-kicker"/);
-  // TH-UI-08: every analytics section has a title-row toggle that starts expanded on SSR.
-  const sectionToggles = html.match(/<button\b[^>]*class="section-toggle"[^>]*>/g) ?? [];
-  assert.equal(sectionToggles.length, 4, "Derivatives pulse, Options expiry, Order flow, Alerts");
-  for (const key of ["th-section-derivatives-open", "th-section-options-expiry-open", "th-section-order-flow-open", "th-section-alerts-open"]) {
-    const tag = sectionToggles.find((t) => t.includes(`aria-controls="${key}-body"`));
-    assert.ok(tag, `missing toggle for ${key}`);
-    assert.match(tag, /aria-expanded="true"/);
-    assert.match(tag, /type="button"/);
-    assert.ok(html.includes(`id="${key}-body"`), `missing body for ${key}`);
-  }
-  assert.equal((html.match(/class="side-section/g) ?? []).length, (html.match(/class="section-toggle"/g) ?? []).length, "no analytics section without a toggle");
+  assert.match(html, /data-advanced-tab="derivatives"/);
+  assert.match(html, /data-advanced-tab="options"/);
+  assert.match(html, /data-advanced-tab="order-flow"/);
+  assert.doesNotMatch(html, /class="section-toggle"/);
+  assert.match(html, /Derivatives pulse|Open interest/);
   // TH-UI-07: theme toggle next to the layout control + pre-paint bootstrap in <head>.
   assert.match(buttonOpeningTag(html, "Switch to light theme"), /aria-pressed="false"/);
   assert.ok(html.indexOf('aria-label="Switch to light theme"') < html.indexOf('aria-label="Layout"'));

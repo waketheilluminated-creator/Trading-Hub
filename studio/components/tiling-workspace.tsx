@@ -168,7 +168,7 @@ export function TilingWorkspace({ tree, onTreeChange, renderPanel, onAddPanelReq
                 ×
               </button>
             </header>
-            <div className={`${leaf.panelId === "pine" ? "bottom-panel " : ""}tile-panel-body${isAnalyticsPanel(leaf.panelId) ? " right-panel" : ""}`}>
+            <div className={`${leaf.panelId === "pine" ? "bottom-panel " : ""}tile-panel-body${leaf.panelId === "advanced" || leaf.panelId === "alerts" ? " right-panel" : ""}`}>
               {renderPanel(leaf.panelId)}
             </div>
           </section>
@@ -211,10 +211,6 @@ export function TilingWorkspace({ tree, onTreeChange, renderPanel, onAddPanelReq
       )}
     </div>
   );
-}
-
-function isAnalyticsPanel(panelId: string) {
-  return panelId === "derivatives" || panelId === "options" || panelId === "order-flow" || panelId === "alerts";
 }
 
 function normalizeDrop(target: ReturnType<typeof hitDropTarget>): DropTarget {

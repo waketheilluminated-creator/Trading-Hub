@@ -1,14 +1,13 @@
-export const LAYOUT_VERSION = 1;
-export const LAYOUT_STORAGE_KEY = "th-workspace-layout-v1";
+export const LAYOUT_VERSION = 2;
+export const LAYOUT_STORAGE_KEY = "th-workspace-layout-v2";
+export const LAYOUT_STORAGE_KEY_V1 = "th-workspace-layout-v1";
 export const MAX_LAYOUT_DEPTH = 16;
 export const MAX_LAYOUT_NODES = 32;
 
 export const PANEL_IDS = Object.freeze([
   "chart",
   "pine",
-  "derivatives",
-  "options",
-  "order-flow",
+  "advanced",
   "alerts",
   "ai",
   "liq-breaks",
@@ -19,9 +18,7 @@ export const PANEL_IDS = Object.freeze([
 export const PANEL_META = Object.freeze({
   chart: { id: "chart", title: "Chart", minW: 280, minH: 180 },
   pine: { id: "pine", title: "Pine Console", minW: 280, minH: 120 },
-  derivatives: { id: "derivatives", title: "Derivatives", minW: 200, minH: 140 },
-  options: { id: "options", title: "Options Expiry", minW: 200, minH: 140 },
-  "order-flow": { id: "order-flow", title: "Order Flow", minW: 200, minH: 140 },
+  advanced: { id: "advanced", title: "Advanced", minW: 220, minH: 180 },
   alerts: { id: "alerts", title: "Alerts", minW: 200, minH: 120 },
   ai: { id: "ai", title: "AI Analyst", minW: 240, minH: 180 },
   "liq-breaks": { id: "liq-breaks", title: "Liq Breaks", minW: 220, minH: 140 },
@@ -100,25 +97,11 @@ export function defaultDeskLayout() {
     },
     second: {
       type: "split",
-      id: "split-side-a",
+      id: "split-side",
       dir: "col",
-      ratio: 0.28,
-      first: { type: "leaf", id: "leaf-derivatives", panelId: "derivatives" },
-      second: {
-        type: "split",
-        id: "split-side-b",
-        dir: "col",
-        ratio: 0.38,
-        first: { type: "leaf", id: "leaf-options", panelId: "options" },
-        second: {
-          type: "split",
-          id: "split-side-c",
-          dir: "col",
-          ratio: 0.55,
-          first: { type: "leaf", id: "leaf-order-flow", panelId: "order-flow" },
-          second: { type: "leaf", id: "leaf-alerts", panelId: "alerts" },
-        },
-      },
+      ratio: 0.62,
+      first: { type: "leaf", id: "leaf-advanced", panelId: "advanced" },
+      second: { type: "leaf", id: "leaf-alerts", panelId: "alerts" },
     },
   };
 }
@@ -358,16 +341,31 @@ export function validateWorkspaceLayout(payload) {
   return { version: LAYOUT_VERSION, tree: cloneTree(payload.tree) };
 }
 
+function migrateV1Layout(parsed) {
+  if (!parsed || typeof parsed !== "object") return null;
+  if (parsed.preset === "pure-chart") {
+    return { version: LAYOUT_VERSION, preset: "pure-chart", tree: pureChartLayout() };
+  }
+  return { version: LAYOUT_VERSION, preset: "default-desk", tree: defaultDeskLayout() };
+}
+
 export function readWorkspaceLayout(storage) {
   const fallback = { version: LAYOUT_VERSION, preset: "default-desk", tree: defaultDeskLayout() };
   if (!storage) return fallback;
   try {
     const raw = storage.getItem(LAYOUT_STORAGE_KEY);
-    if (raw == null || raw === "") return fallback;
-    const parsed = JSON.parse(raw);
-    const valid = validateWorkspaceLayout(parsed);
-    if (!valid) return fallback;
-    return { version: LAYOUT_VERSION, preset: parsed.preset === "pure-chart" ? "pure-chart" : "custom", tree: valid.tree };
+    if (raw != null && raw !== "") {
+      const parsed = JSON.parse(raw);
+      const valid = validateWorkspaceLayout(parsed);
+      if (!valid) return fallback;
+      return { version: LAYOUT_VERSION, preset: parsed.preset === "pure-chart" ? "pure-chart" : "custom", tree: valid.tree };
+    }
+    const legacy = storage.getItem(LAYOUT_STORAGE_KEY_V1);
+    if (legacy == null || legacy === "") return fallback;
+    const migrated = migrateV1Layout(JSON.parse(legacy));
+    if (!migrated) return fallback;
+    try { storage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(migrated)); } catch { /* session still uses migrated tree */ }
+    return migrated;
   } catch {
     return fallback;
   }
