@@ -871,45 +871,176 @@ html.theme-light .advanced-tabs select {
 html.theme-light .tile-drop-preview {
     background: rgba(32, 141, 77, 0.16)
 }
-html.theme-light .news-search input, html.theme-light .news-symbol-form input, html.theme-light .news-alert-form input, html.theme-light .news-alert-form select {
-    background: #f0f2f4
+html.theme-light .nf-shell {
+    background: #fbfbfb;
+    color: #393939
 }
-html.theme-light .news-chip.active, html.theme-light .news-chip[aria-pressed="true"] {
-    border-color: rgba(32, 141, 77, 0.45);
-    background: rgba(32, 141, 77, 0.08)
+html.theme-light .nf-header {
+    background: #fbfbfb;
+    border-bottom: 1px solid #e6e6e6
 }
-html.theme-light .news-stream {
-    background: #f0f2f5
+html.theme-light .nf-brand {
+    color: #393939
 }
-html.theme-light .news-row {
-    border-bottom: 1px solid #e6e9ee
+html.theme-light .nf-mark {
+    border: 1px solid #e6e6e6;
+    color: #393939
 }
-html.theme-light .news-row.alerted {
-    background: rgba(152, 109, 21, 0.08)
+html.theme-light .nf-search input {
+    color: #393939;
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
 }
-html.theme-light .news-badge-crypto {
-    border-color: rgba(29, 129, 145, 0.35)
+html.theme-light .nf-search input::placeholder {
+    color: #515151
 }
-html.theme-light .news-badge-equity {
-    border-color: rgba(152, 109, 21, 0.35)
+html.theme-light .nf-live {
+    color: #515151
 }
-html.theme-light .news-alert-badge {
-    color: #f6f5f3
+html.theme-light .nf-live-live {
+    color: #089981
 }
-html.theme-light .news-ticker {
-    background: rgba(32, 141, 77, 0.08)
+html.theme-light .nf-live-error {
+    color: #dc0e1f
 }
-html.theme-light .news-ticker.equity {
-    background: rgba(152, 109, 21, 0.08)
+html.theme-light .nf-icon-btn, html.theme-light .nf-collapse, html.theme-light .nf-detail-close, html.theme-light .nf-plus {
+    color: #393939;
+    border: 1px solid #e6e6e6
 }
-html.theme-light .news-alerts {
-    background: #f0f2f5
+html.theme-light .nf-detail-close:hover, html.theme-light .nf-icon-btn:hover, html.theme-light .nf-collapse:hover, html.theme-light .nf-plus:hover {
+    background: #ececec
 }
-html.theme-light .news-live-live {
-    border-color: rgba(32, 141, 77, 0.45)
+html.theme-light .nf-chart-btn {
+    color: #fbfbfb;
+    background: #191919
 }
-html.theme-light .news-toast {
-    border: 1px solid rgba(152, 109, 21, 0.55);
-    background: #f5f4f0;
-    color: #8d7320
+html.theme-light .nf-layout {
+    background: #fbfbfb
+}
+html.theme-light .nf-eyebrow {
+    color: #393939
+}
+html.theme-light .nf-title-btn {
+    color: #393939
+}
+html.theme-light .nf-pill {
+    color: #515151;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .nf-pill-add {
+    color: #393939
+}
+html.theme-light .nf-pill em {
+    color: #fbfbfb;
+    background: #191919
+}
+html.theme-light .nf-chip-applied {
+    color: #c7c7c7;
+    background: #191919
+}
+html.theme-light .nf-plus {
+    color: #003eeb;
+    border-color: #003eeb
+}
+html.theme-light .nf-stream::-webkit-scrollbar-thumb {
+    background: #c7c7c7
+}
+html.theme-light .nf-row {
+    border-bottom: 1px solid #ececec
+}
+html.theme-light .nf-row:hover {
+    background: #ececec
+}
+html.theme-light .nf-row.selected {
+    background: #e6e6e6
+}
+html.theme-light .nf-row.selected.focused {
+    background: #e5eaf5
+}
+html.theme-light .nf-row:focus-visible {
+    outline: 2px solid #003eeb
+}
+html.theme-light .nf-row-meta {
+    color: #515151
+}
+html.theme-light .nf-headline {
+    color: #393939
+}
+html.theme-light .nf-row-table time, html.theme-light .nf-provider, html.theme-light .nf-table-head {
+    color: #515151
+}
+html.theme-light .nf-table-head {
+    background: #fbfbfb
+}
+html.theme-light .nf-badge {
+    color: #121212
+}
+html.theme-light .nf-alert-dot {
+    background: #eb8c00
+}
+html.theme-light .nf-resizer {
+    background: #e6e6e6
+}
+html.theme-light .nf-detail {
+    background: #fbfbfb
+}
+html.theme-light .nf-provider-mark {
+    color: #393939
+}
+html.theme-light .nf-story h2 {
+    color: #393939
+}
+html.theme-light .nf-story-meta {
+    color: #515151
+}
+html.theme-light .nf-symbol-chip {
+    color: #393939;
+    background: #ececec
+}
+html.theme-light .nf-compliance {
+    border: 1px solid #ececec;
+    background: #f3f3f3
+}
+html.theme-light .nf-compliance p {
+    color: #515151
+}
+html.theme-light .nf-cta {
+    color: #fbfbfb;
+    background: #191919
+}
+html.theme-light .nf-tags span {
+    color: #393939;
+    background: #ececec
+}
+html.theme-light .nf-pop {
+    color: #393939;
+    background: rgba(243, 243, 243, 0.75);
+    box-shadow: inset 0 0 0 1px rgba(81, 81, 81, 0.1), 0 0 2px rgba(15, 23, 42, 0.35), 0 3px 9px rgba(15, 23, 42, 0.35)
+}
+html.theme-light .nf-pop input, html.theme-light .nf-alert-form input, html.theme-light .nf-alert-form select {
+    color: #393939;
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .nf-menu-row {
+    color: #393939
+}
+html.theme-light .nf-menu-row:hover {
+    background: #ececec
+}
+html.theme-light .nf-back {
+    color: #393939
+}
+html.theme-light .nf-text-btn, html.theme-light .nf-alert-rules button {
+    color: #114b9d
+}
+html.theme-light .nf-health {
+    color: #515151
+}
+html.theme-light .nf-empty, html.theme-light .nf-error {
+    color: #515151
+}
+html.theme-light .nf-toast {
+    color: #fbfbfb;
+    background: #191919
 }
