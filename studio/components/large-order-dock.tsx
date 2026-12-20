@@ -18,6 +18,7 @@ type LargeOrderDockProps = {
   range: WallRangeSettings;
   onRange(next: WallRangeSettings): void;
   notice: string | null;
+  docked?: boolean;
 };
 
 export function LargeOrderDock({
@@ -31,6 +32,7 @@ export function LargeOrderDock({
   range,
   onRange,
   notice,
+  docked = false,
 }: LargeOrderDockProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [preferredSection, setPreferredSection] = useState<LargeOrderSection>("unfilled");
@@ -39,7 +41,7 @@ export function LargeOrderDock({
   const both = showUnfilled && showExecuted;
   const section: LargeOrderSection = both ? preferredSection : showUnfilled ? "unfilled" : "executed";
 
-  return <div className="large-order-dock" data-large-order-dock={collapsed ? "collapsed" : "open"}>
+  return <div className={`large-order-dock${docked ? " large-order-dock-panel" : ""}`} data-large-order-dock={collapsed ? "collapsed" : "open"}>
     {section === "unfilled" && <SrWallControls minNotional={minNotional} onMinNotional={onMinNotional} range={range} onRange={onRange} showRange={showUnfilled} />}
     <section className="large-order-list" aria-label="Large order lists">
       <header>

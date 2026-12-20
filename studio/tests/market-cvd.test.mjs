@@ -261,9 +261,8 @@ test("workspace asks analyze to attach backend packs instead of posting client c
   assert.match(workspace, /loadDerivativesPulse/);
   assert.match(workspace, /Futures vs spot|Futures − spot/);
   assert.match(workspace, /Order flow/);
-  assert.match(workspace, /section-toggle/);
-  assert.match(workspace, /th-section-derivatives-open/);
-  assert.match(workspace, /th-section-order-flow-open/);
+  assert.match(workspace, /data-advanced-tab="order-flow"/);
+  assert.match(workspace, /data-advanced-tab="derivatives"/);
   assert.match(workspace, /useSyncExternalStore/);
   assert.match(workspace, /subscribePanePrefs/);
   assert.match(workspace, /OI_PANE_STORAGE_KEY/);

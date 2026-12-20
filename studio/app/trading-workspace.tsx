@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
 import {
   BaselineSeries, CandlestickSeries, ColorType, createChart, CrosshairMode, createSeriesMarkers, HistogramSeries, LineSeries, LineStyle, LineType,
@@ -102,17 +102,17 @@ import type { OiHistorySnapshot } from "@/lib/market-oi.ts";
 import { loadDerivativesPulse, loadOpenInterestSeries, loadOrderFlowCvd } from "@/lib/market-pulse.ts";
 import { fallbackCatalog, formatMarketId, nextRecentSymbols, parseMarketId, resolveRecentMarket } from "@/lib/market-symbols.js";
 import { compactSymbol, intervalDurationMs, isMarketVenue, MARKET_VENUES, sanitizeMarketCopy, venueLabel, type MarketCandle, type MarketVenue } from "@/lib/market-venues.ts";
-import { COLLAPSED_PANEL_HEIGHT, DEFAULT_PANEL_HEIGHT, isPanelCollapsed, resolvePanelHeight, snapPanelHeight } from "@/lib/panel-layout.js";
+import { COLLAPSED_PANEL_HEIGHT } from "@/lib/panel-layout.js";
+import { addPanel, collectPanelIds, togglePanel } from "@/lib/workspace-layout.js";
 import {
-  SIDE_PANEL_DEFAULT_WIDTH,
-  SIDE_PANEL_KEYBOARD_STEP,
-  SIDE_PANEL_MIN_WIDTH,
-  clampSidePanelWidth,
-  maxSidePanelWidth,
-  readSidePanelPrefs,
-  resolveSidePanelDrag,
-  writeSidePanelPrefs,
-} from "@/lib/side-panel-layout.js";
+  commitWorkspacePreset,
+  commitWorkspaceTree,
+  readClientWorkspaceTree,
+  readServerWorkspaceTree,
+  subscribeWorkspaceLayout,
+} from "@/lib/workspace-layout-store.js";
+import { LayoutMenu } from "@/components/layout-menu";
+import { TilingWorkspace } from "@/components/tiling-workspace";
 import { legendEntries, studyDefinition, type StudyId } from "@/lib/chart-studies.ts";
 import { buildPineRenderModel, describePineModel, pineModelHasOutput, type PineMarkerModel, type PineRenderModel, type PineRuntimeOutput } from "@/lib/pine-chart-model.ts";
 import { PineOverlayPrimitive } from "@/lib/pine-overlay-primitive.ts";
@@ -266,57 +266,8 @@ function isTextEditingElement(target: EventTarget | null): boolean {
   return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
-const DERIVATIVES_SECTION_KEY = "th-section-derivatives-open";
-const OPTIONS_SECTION_KEY = "th-section-options-expiry-open";
-const ORDER_FLOW_SECTION_KEY = "th-section-order-flow-open";
-
-const ALERTS_SECTION_KEY = "th-section-alerts-open";
-
-/** Sections start expanded; before pane prefs are live (SSR + hydration) every section renders open. */
-function readLiveSectionOpen(key: string): boolean {
-  if (!panePrefsAreLive()) return true;
-  return readStoredFlag(window.localStorage, key, true);
-}
-
 function shortCopy(value: string | null | undefined, fallback = ""): string {
   return sanitizeMarketCopy(value) || fallback;
-}
-
-function SideSection({
-  title,
-  storageKey,
-  extra,
-  badge,
-  children,
-}: {
-  title: string;
-  storageKey: string;
-  extra?: ReactNode;
-  /** Shown next to the title while collapsed (e.g. active alert count). */
-  badge?: ReactNode;
-  children: ReactNode;
-}) {
-  const open = useSyncExternalStore(subscribePanePrefs, () => readLiveSectionOpen(storageKey), () => true);
-  const toggle = useCallback(() => {
-    writeStoredFlag(window.localStorage, storageKey, !readStoredFlag(window.localStorage, storageKey, true));
-    notifyPanePrefs();
-  }, [storageKey]);
-  const panelId = `${storageKey}-body`;
-  return (
-    <section className={`side-section${open ? "" : " collapsed"}`} data-section-key={storageKey}>
-      <div className="section-title-row">
-        <h3 className="section-kicker">
-          <button type="button" className="section-toggle" aria-expanded={open} aria-controls={panelId} title={open ? `Collapse ${title}` : `Expand ${title}`} onClick={toggle}>
-            <span className={`section-chevron${open ? " open" : ""}`} aria-hidden="true">›</span>
-            <span className="section-toggle-label">{title}</span>
-            {badge != null && !open ? <span className="section-badge">{badge}</span> : null}
-          </button>
-        </h3>
-        {extra}
-      </div>
-      <div id={panelId} hidden={!open}>{children}</div>
-    </section>
-  );
 }
 
 function useStoredFlag(key: string): [boolean, (next: boolean | ((current: boolean) => boolean)) => void] {
@@ -331,16 +282,6 @@ function useStoredFlag(key: string): [boolean, (next: boolean | ((current: boole
     notifyPanePrefs();
   }, [key]);
   return [value, setValue];
-}
-
-function readLiveSidePanelWidth(): number {
-  if (!panePrefsAreLive()) return SIDE_PANEL_DEFAULT_WIDTH;
-  return readSidePanelPrefs(window.localStorage).width;
-}
-
-function readLiveSidePanelCollapsed(): boolean {
-  if (!panePrefsAreLive()) return false;
-  return readSidePanelPrefs(window.localStorage).collapsed;
 }
 
 function toChartMarkers(markers: readonly PineMarkerModel[]): SeriesMarker<Time>[] {
@@ -372,20 +313,9 @@ function ThemeIcon({ theme }: { theme: ThemeName }) {
     );
 }
 
-function PanelRightIcon({ collapsed }: { collapsed: boolean }) {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true" data-icon={collapsed ? "panel-expand" : "panel-collapse"}>
-      <rect x="2" y="3" width="14" height="12" rx="2" />
-      <path d="M11.5 3v12" />
-      {collapsed ? <path d="m8 7-2 2 2 2" /> : <path d="m6 7 2 2-2 2" />}
-    </svg>
-  );
-}
-
 export function TradingWorkspace() {
   const chartHost = useRef<HTMLDivElement>(null);
   const editorBodyRef = useRef<HTMLDivElement>(null);
-  const lastExpandedPanelHeightRef = useRef(DEFAULT_PANEL_HEIGHT);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const fastSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -442,10 +372,14 @@ export function TradingWorkspace() {
   const [pineModel, setPineModel] = useState<PineRenderModel | null>(null);
   const [pineHidden, setPineHidden] = useState(false);
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
-  const sidePanelWidth = useSyncExternalStore(subscribePanePrefs, readLiveSidePanelWidth, () => SIDE_PANEL_DEFAULT_WIDTH);
-  const sidePanelCollapsed = useSyncExternalStore(subscribePanePrefs, readLiveSidePanelCollapsed, () => false);
+  const layoutTree = useSyncExternalStore(subscribeWorkspaceLayout, readClientWorkspaceTree, readServerWorkspaceTree);
+  const openPanelIds = collectPanelIds(layoutTree);
+  const chartOpen = openPanelIds.includes("chart");
+  const keyLevelsPanelOpen = openPanelIds.includes("key-levels");
+  const largeOrdersPanelOpen = openPanelIds.includes("large-orders");
   const theme = useSyncExternalStore(subscribeTheme, currentDocumentTheme, (): ThemeName => "dark");
   const [activeTab, setActiveTab] = useState<"pine" | "console">("pine");
+  const [advancedTab, setAdvancedTab] = useState<"derivatives" | "options" | "order-flow">("derivatives");
   const pine = usePineSource();
   const [consoleText, setConsoleText] = useState("Ready. Pine Script v5 subset loaded.");
   const [consoleKind, setConsoleKind] = useState<"normal" | "success" | "error">("normal");
@@ -641,9 +575,8 @@ export function TradingWorkspace() {
     }
   }, [refreshAlerts, chartVenue, symbol, zoneAlertsOn]);
   const [pinePlots, setPinePlots] = useState<PinePlot[]>([]);
-  const [aiOpen, setAiOpen] = useState(false);
-  const [panelHeight, setPanelHeight] = useState(DEFAULT_PANEL_HEIGHT);
   const [consoleHeight, setConsoleHeight] = useState(82);
+  const [layoutMenuNonce, setLayoutMenuNonce] = useState(0);
   const [pineApplied, setPineApplied] = useState(false);
   const [activeDrawingTool, setActiveDrawingTool] = useState<DrawingTool>("select");
   const favorites = useSyncExternalStore(subscribeDrawingFavorites, readClientDrawingFavorites, () => EMPTY_DRAWING_FAVORITES);
@@ -734,8 +667,7 @@ export function TradingWorkspace() {
     () => recentSymbols.map((recent) => resolveRecentMarket(recent, marketCatalog) as MarketOption),
     [marketCatalog, recentSymbols],
   );
-  const panelCollapsed = isPanelCollapsed(panelHeight);
-  const visibleConsoleHeight = Math.min(consoleHeight, Math.max(20, panelHeight - COLLAPSED_PANEL_HEIGHT - 43));
+  const visibleConsoleHeight = Math.min(consoleHeight, Math.max(20, (editorBodyRef.current?.clientHeight ?? 245) - COLLAPSED_PANEL_HEIGHT - 43));
   const drawingCursorClass = activeDrawingTool === "select"
     ? "drawing-cursor-select"
     : activeDrawingTool === "crosshair" ? "drawing-cursor-crosshair" : "drawing-cursor-placement";
@@ -889,7 +821,7 @@ export function TradingWorkspace() {
       chartRef.current = null; candleSeriesRef.current = null; fastSeriesRef.current = null; slowSeriesRef.current = null;
       cvdSeriesRef.current = null; oiSeriesRef.current = null;
     };
-  }, [applyDrawingTool, clearDrawingTextEntry]);
+  }, [applyDrawingTool, chartOpen, clearDrawingTextEntry]);
 
   useEffect(() => {
     candleSeriesRef.current?.setData(candles);
@@ -1102,7 +1034,7 @@ export function TradingWorkspace() {
   }, [showLiqHeatmap, symbol]);
 
   useEffect(() => {
-    if (!showKeyLevels) return;
+    if (!showKeyLevels && !keyLevelsPanelOpen) return;
     let active = true;
     const load = () => {
       fetch(`/api/key-levels?symbol=${encodeURIComponent(symbol)}`)
@@ -1117,7 +1049,7 @@ export function TradingWorkspace() {
     void load();
     const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, [showKeyLevels, symbol]);
+  }, [keyLevelsPanelOpen, showKeyLevels, symbol]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -1166,10 +1098,10 @@ export function TradingWorkspace() {
   }, [chartVersion, showLiqHeatmap, liqBands, liqZones]);
 
   useEffect(() => {
-    if (!showLargeOrderSr) return;
+    if (!showLargeOrderSr && !largeOrdersPanelOpen) return;
     const timer = window.setInterval(() => setWallClock(Date.now()), 30_000);
     return () => window.clearInterval(timer);
-  }, [showLargeOrderSr]);
+  }, [largeOrdersPanelOpen, showLargeOrderSr]);
 
   useEffect(() => {
     if (!showLargeOrderSr || wallRange.mode !== "visible") return;
@@ -1198,7 +1130,7 @@ export function TradingWorkspace() {
   }, [candles.length, chartVersion, showLargeOrderSr, wallRange.mode]);
 
   useEffect(() => {
-    if (!showLargeOrderSr) return;
+    if (!showLargeOrderSr && !largeOrdersPanelOpen) return;
     let active = true;
     let retryPreferred = true;
     let seeded = true;
@@ -1224,10 +1156,10 @@ export function TradingWorkspace() {
     load();
     const timer = window.setInterval(load, 8000);
     return () => { active = false; clearInterval(timer); };
-  }, [activeVenue, minNotional, showLargeOrderSr, symbol]);
+  }, [activeVenue, largeOrdersPanelOpen, minNotional, showLargeOrderSr, symbol]);
 
   useEffect(() => {
-    if (!showLargeTrades) return;
+    if (!showLargeTrades && !largeOrdersPanelOpen) return;
     let active = true;
     let retryPreferred = true;
     const historyKey = `${activeVenue}:${symbol}`;
@@ -1246,11 +1178,11 @@ export function TradingWorkspace() {
     load();
     const timer = window.setInterval(load, 8000);
     return () => { active = false; clearInterval(timer); };
-  }, [activeVenue, showLargeTrades, symbol]);
+  }, [activeVenue, largeOrdersPanelOpen, showLargeTrades, symbol]);
 
   // TH-FEAT-14: the Top 10 follows the visible time range (pan/zoom) and live polls.
   useEffect(() => {
-    if (!showLargeTrades) return;
+    if (!showLargeTrades && !largeOrdersPanelOpen) return;
     const chart = chartRef.current;
     if (!chart) return;
     let frame = 0;
@@ -1267,7 +1199,7 @@ export function TradingWorkspace() {
       if (frame) cancelAnimationFrame(frame);
       chart.timeScale().unsubscribeVisibleTimeRangeChange(schedule);
     };
-  }, [chartVersion, showLargeTrades]);
+  }, [chartVersion, largeOrdersPanelOpen, showLargeTrades]);
   const topTrades = useMemo(
     () => topTradesInRange(largeTrades, visibleRangeMs(visibleTimeRange, intervalDurationMs(interval))),
     [interval, largeTrades, visibleTimeRange],
@@ -1630,7 +1562,7 @@ export function TradingWorkspace() {
       const message = error instanceof Error ? error.message : "Pine execution failed";
       setConsoleText(/^Pine (runtime|compile) error/.test(message) ? message : `Pine compile error: ${message}`);
       setActiveTab("console");
-      setPanelHeight((height) => (isPanelCollapsed(height) ? lastExpandedPanelHeightRef.current : height));
+      commitWorkspaceTree(addPanel(readClientWorkspaceTree(), "pine"));
     }
     finally { setRunning(false); }
   }, [pine, candles, derivatives, cvd]);
@@ -1641,46 +1573,6 @@ export function TradingWorkspace() {
     setPinePlots([]);
     setPineHidden(false);
   }, []);
-
-  const setSidePanelPrefs = useCallback((prefs: { width?: number | null; collapsed?: boolean }) => {
-    writeSidePanelPrefs(window.localStorage, prefs);
-    notifyPanePrefs();
-  }, []);
-
-  const toggleSidePanel = useCallback(() => {
-    setSidePanelPrefs({ collapsed: !sidePanelCollapsed });
-  }, [setSidePanelPrefs, sidePanelCollapsed]);
-
-  const startSidePanelResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    document.body.classList.add("side-panel-resizing");
-    // Collapsing by drag passes through the minimum width; remember the width the
-    // drag started from so expanding again restores it instead of the minimum.
-    const restoreWidth = sidePanelWidth;
-    const move = (pointer: PointerEvent) => {
-      const next = resolveSidePanelDrag(window.innerWidth, pointer.clientX);
-      setSidePanelPrefs(next.collapsed ? { width: restoreWidth, collapsed: true } : { width: next.width, collapsed: false });
-    };
-    const stop = () => {
-      document.body.classList.remove("side-panel-resizing");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    };
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", stop);
-  };
-
-  const resizeSidePanelWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleSidePanel(); return; }
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    if (sidePanelCollapsed) {
-      if (event.key === "ArrowLeft") setSidePanelPrefs({ collapsed: false });
-      return;
-    }
-    const next = sidePanelWidth + (event.key === "ArrowLeft" ? SIDE_PANEL_KEYBOARD_STEP : -SIDE_PANEL_KEYBOARD_STEP);
-    if (next < SIDE_PANEL_MIN_WIDTH) setSidePanelPrefs({ collapsed: true });
-    else setSidePanelPrefs({ width: clampSidePanelWidth(next, window.innerWidth), collapsed: false });
-  };
 
   const studyAdded: Record<StudyId, boolean> = { ema9: showFast, ema21: showSlow, cvd: showCvdPane, oi: showOiPane };
   const studyHidden: Record<StudyId, boolean> = { ema9: fastHidden, ema21: slowHidden, cvd: cvdHidden, oi: oiHidden };
@@ -1771,18 +1663,13 @@ export function TradingWorkspace() {
     clearDrawingTextEntry();
   };
 
+  const applyLayoutTree = useCallback((tree: { type: string; id: string }) => {
+    commitWorkspaceTree(tree);
+  }, []);
 
-
-  const startPanelResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const move = (pointer: PointerEvent) => {
-      const nextHeight = resolvePanelHeight(window.innerHeight, pointer.clientY);
-      if (!isPanelCollapsed(nextHeight)) lastExpandedPanelHeightRef.current = nextHeight;
-      setPanelHeight(nextHeight);
-    };
-    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", stop);
-  };
+  const toggleWorkspacePanel = useCallback((panelId: string) => {
+    commitWorkspaceTree(togglePanel(readClientWorkspaceTree(), panelId));
+  }, []);
 
   const startConsoleResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -1794,23 +1681,271 @@ export function TradingWorkspace() {
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", stop);
   };
 
-  const resizePanelWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    if (panelCollapsed && event.key === "ArrowUp") {
-      setPanelHeight(lastExpandedPanelHeightRef.current);
-      return;
-    }
-    setPanelHeight((height) => {
-      const nextHeight = snapPanelHeight(height + (event.key === "ArrowUp" ? 20 : -20), window.innerHeight);
-      if (!isPanelCollapsed(nextHeight)) lastExpandedPanelHeightRef.current = nextHeight;
-      return nextHeight;
-    });
-  };
-
   const resizeConsoleWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault(); setConsoleHeight((height) => Math.max(20, Math.min(panelHeight - COLLAPSED_PANEL_HEIGHT - 43, height + (event.key === "ArrowUp" ? 16 : -16))));
+    event.preventDefault();
+    const maxHeight = Math.max(20, (editorBodyRef.current?.clientHeight ?? 245) - COLLAPSED_PANEL_HEIGHT - 43);
+    setConsoleHeight((height) => Math.max(20, Math.min(maxHeight, height + (event.key === "ArrowUp" ? 16 : -16))));
+  };
+
+  const keyLevelRows = keyLevels && keyLevels.symbol === symbol
+    ? buildKeyLevelLadder({
+      markPrice: keyLevels.markPrice,
+      clusters: keyLevels.clusters,
+      maxPain: keyLevels.maxPain,
+      walls: keyLevels.walls,
+    })
+    : [];
+
+  const aiSnapshot = {
+    symbol,
+    venue: activeVenue,
+    timeframe: INTERVALS.find((item) => item.value === interval)?.label ?? interval,
+    interval,
+    derivativesVenue: derivativesExchange,
+    candles,
+    lastPrice: last?.close ?? null,
+    ema9Visible: showFast && !fastHidden,
+    ema21Visible: showSlow && !slowHidden,
+    pineSource: pine,
+    pinePlots,
+    derivatives: derivatives ? {
+      sourceExchange: derivativesExchange,
+      openInterestUsd: derivatives.openInterestValue,
+      openInterestBase: derivatives.openInterestAmount,
+      fundingRate: derivatives.fundingRate,
+      markPrice: derivatives.markPrice,
+      indexPrice: derivatives.indexPrice,
+      nextFundingTimestamp: derivatives.nextFundingTimestamp,
+    } : null,
+    cvd: cvd?.perp.available
+      ? {
+          last: cvd.perp.cvd,
+          recent: (cvd.perp.spark.length > 1 ? cvd.perp.spark : cvd.perp.bars).slice(-30).map((bar) => ({
+            time: String(bar.time),
+            value: bar.cvd,
+          })),
+        }
+      : cvd?.spot.available
+        ? {
+            last: cvd.spot.cvd,
+            recent: (cvd.spot.spark.length > 1 ? cvd.spot.spark : cvd.spot.bars).slice(-30).map((bar) => ({
+              time: String(bar.time),
+              value: bar.cvd,
+            })),
+          }
+        : null,
+  };
+
+  const renderWorkspacePanel = (panelId: string) => {
+    switch (panelId) {
+      case "chart":
+        return (
+          <>
+            <div className="chart-toolbar">
+              <div className="toolbar-cluster">
+                <button className="toolbar-symbol-button" aria-label="Search symbols (Cmd/Ctrl+K)" title="Search symbols (Cmd/Ctrl+K)" onClick={() => setSymbolSearchOpen(true)}><strong>{symbol.replace("USDT", " / USDT")}</strong><span>⌄</span></button><span className="toolbar-separator" />
+                {INTERVALS.map((item) => <button key={item.value} onClick={() => { beginMarketLoad(); setInterval(item.value); }} className={`time-button ${interval === item.value ? "active" : ""}`}>{item.label}</button>)}
+                <span className="toolbar-separator" />
+                <IndicatorsMenu added={studyAdded} pineApplied={pineApplied} onToggleStudy={toggleStudyFromMenu} onAddPine={runPine} open={indicatorsOpen} onOpenChange={setIndicatorsOpen} />
+                <OverlayToggles
+                  unfilledLargeOrdersVisible={showLargeOrderSr}
+                  onUnfilledLargeOrdersToggle={() => setShowLargeOrderSr((value) => !value)}
+                  executedLargeTradesVisible={showLargeTrades}
+                  onExecutedLargeTradesToggle={() => setShowLargeTrades((value) => !value)}
+                  liqHeatmapVisible={showLiqHeatmap}
+                  onLiqHeatmapToggle={() => setShowLiqHeatmap((value) => !value)}
+                  keyLevelsVisible={showKeyLevels}
+                  onKeyLevelsToggle={() => setShowKeyLevels((value) => !value)}
+                  liqRefreshState={liqRefreshState}
+                  liqRefreshCooldownSec={liqCooldownSec}
+                  onLiqRefresh={refreshLiqZones}
+                />
+                <LiqBreaksPanel symbol={symbol} variant="studio" />
+              </div>
+              <div className="toolbar-cluster"><button className={`chart-replay-button${replay ? " active" : ""}`} data-replay={replay?.phase ?? "off"} aria-pressed={!!replay} aria-label="Bar replay" title={replay ? REPLAY_TOOLTIP_ON : REPLAY_TOOLTIP} onClick={() => setReplay(replay ? null : { phase: "pick", symbol })}><ReplayIcon /></button><button className="chart-alert-button" aria-label="Create alert (Alt+A)" title={replay ? "Alerts are disabled during replay" : "Create alert (Alt+A)"} disabled={!!replay} onClick={() => setShowAlertForm(true)}><span aria-hidden="true">◷</span> Alert</button><span className="toolbar-separator" /><select aria-label="Chart market venue" className="toolbar-venue-select" value={chartVenue} onChange={(event) => { const venue = event.target.value; if (!isMarketVenue(venue)) return; beginMarketLoad(); setChartVenue(venue); }}>{venueOptions()}</select><span className="toolbar-separator" /><span className={`live-dot ${marketStatus.phase === "error" ? "error" : connected ? "online" : marketStatus.phase === "polling" ? "polling" : ""}`} /><span className="live-copy">{marketStatus.phase === "error" ? "Market error" : marketStatus.phase === "live" ? `Live · ${venueLabel(activeVenue)}` : marketStatus.phase === "polling" ? `Polling · ${venueLabel(activeVenue)}` : "Connecting"}</span><span className="toolbar-separator" /><select aria-label="History bars" title="Bars of history to load" className="toolbar-venue-select toolbar-bars-select" value={barCount} onChange={(event) => writeBarCountPref(Number(event.target.value))}>{CHART_BAR_COUNT_OPTIONS.map((count) => <option key={count} value={count}>{count.toLocaleString("en-US")} bars</option>)}</select><button className="time-button" title="Fit all bars and auto-scale price" onClick={() => fitChartView(chartRef.current)}>Fit</button></div>
+            </div>
+            <div className="chart-region">
+              <DrawingToolbar
+                activeTool={activeDrawingTool}
+                favorites={favorites}
+                modes={drawingModes}
+                drawingsCount={drawings.length}
+                indicatorCount={removableIndicatorIds(indicatorFlags).length}
+                onToolChange={changeDrawingToolFromToolbar}
+                onToggleFavorite={toggleFavorite}
+                onToggleMode={toggleDrawingModeFlag}
+                onZoom={zoomChart}
+                onRemove={removeChartItems}
+              />
+              <div className={`chart-stage ${drawingCursorClass}`} data-drawing-phase={drawingSession.phase} data-drawing-count={drawings.length} data-cvd-pane={showCvdPane ? "on" : "off"} data-oi-pane={showOiPane ? "on" : "off"} data-large-order-sr={showLargeOrderSr ? "on" : "off"} data-large-trades={showLargeTrades ? "on" : "off"} data-large-order-list={showLargeOrderSr || showLargeTrades ? "on" : "off"} data-liq-heatmap={showLiqHeatmap ? "on" : "off"} data-replay-active={replayCursor != null ? "on" : "off"} data-liq-anchor={liqAnchorTime ?? ""} data-last-visible={candles.at(-1)?.time ?? ""}>
+              <div className="chart-legend">
+                <div className="market-head"><h1>{symbol.replace("USDT", "/USDT")} Perpetual</h1><span className="exchange-pill">{venueLabel(activeVenue).toUpperCase()}</span></div>
+                <div className="quote-line"><span className="price" data-price-precision={pricePrecision ?? ""}>{fmtPrice(last?.close ?? null)}</span><span className={change >= 0 ? "positive" : "negative"}>{change >= 0 ? "+" : ""}{change.toFixed(2)}%</span><span>H {fmtPrice(last?.high ?? null)}</span><span>L {fmtPrice(last?.low ?? null)}</span></div>
+                <ChartStudyLegend rows={legendRows} onToggleVisible={toggleStudyVisible} onRemove={removeStudy} />
+                {showLiqHeatmap && <div className="indicator-label" data-liq-heatmap-legend="on"><span data-liq-legend="above"><i style={{ background: `rgba(${LIQ_SHORT_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_SHORT_RGB})` }} />{LIQ_LEGEND_ABOVE}</span><span data-liq-legend="below"><i style={{ background: `rgba(${LIQ_LONG_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_LONG_RGB})` }} />{LIQ_LEGEND_BELOW}</span>{liqZones.length > 0 && <span data-liq-zone-count={liqZones.length}>{liqZones.length} zone{liqZones.length > 1 ? "s" : ""}</span>}{liqZones.length > 0 && <span className="liq-risk-key" data-liq-legend-risk><i className="liq-risk-medium" data-border-px={liqZoneBorderWidth("中")} />{LIQ_LEGEND_RISK_MEDIUM}<i className="liq-risk-high" data-border-px={liqZoneBorderWidth("高")} />{LIQ_LEGEND_RISK_HIGH}<i className="liq-risk-extreme" data-border-px={liqZoneBorderWidth("极高")} />{LIQ_LEGEND_RISK_EXTREME}</span>}{liqUpdatedLabel && <span className="liq-updated" data-liq-updated>{liqUpdatedLabel}</span>}{liqVenuesFailed.length > 0 && <span className="liq-venues-warning" role="note" data-liq-venues-failed={liqVenuesFailed.join(",")} title={replay ? `No historical OI for replay: ${liqVenuesFailed.join(", ")}` : `Estimator could not reach: ${liqVenuesFailed.join(", ")}`}>⚠ {replay ? `回放不可用 unavailable: ${liqVenuesFailed.join(", ")}` : `${liqVenuesFailed.length} venue${liqVenuesFailed.length > 1 ? "s" : ""} failed`}</span>}{liqZones.length > 0 && !replay && <button type="button" className={`liq-zone-bell${zoneAlertsOn ? " active" : ""}`} data-liq-zone-alert={zoneAlertsOn ? "on" : "off"} aria-pressed={zoneAlertsOn} aria-label={ZONE_ALERT_LABEL} title={zoneAlertError ?? `${ZONE_ALERT_LABEL}${zoneAlertsOn ? "（已开启）" : ""}`} disabled={zoneAlertBusy} onClick={() => void toggleZoneAlerts()}>{zoneAlertsOn ? "🔔" : "🔕"}</button>}<button type="button" className="indicator-remove" aria-label="Remove liquidation heatmap" title="Hide liquidation heatmap" onClick={() => setShowLiqHeatmap(false)}>×</button></div>}
+              </div>
+              {(showLargeOrderSr || showLargeTrades) && <LargeOrderDock
+                showUnfilled={showLargeOrderSr}
+                showExecuted={showLargeTrades}
+                walls={displayedWalls}
+                trades={topTrades}
+                now={wallClock}
+                minNotional={minNotional}
+                onMinNotional={applyMinNotional}
+                range={wallRange}
+                onRange={applyWallRange}
+                notice={[showLargeOrderSr ? largeOrderNotice : null, showLargeTrades ? largeTradeNotice : null].filter(Boolean).join(" ") || null}
+              />}
+              {showKeyLevels && keyLevels && keyLevels.symbol === symbol && (
+                <KeyLevelsLadder rows={keyLevelRows} asOf={keyLevels.asOf} />
+              )}
+              <div className="chart-canvas" ref={chartHost} />
+              {showLiqHeatmap && <div ref={liqTipRef} className="liq-heatmap-tip" role="tooltip" hidden />}
+              {showLargeOrderSr && <div ref={wallTipRef} className="liq-heatmap-tip wall-zone-tip" role="tooltip" data-wall-zone-tip hidden />}
+              {showLiqHeatmap && liqNotice && <div className="liq-heatmap-notice" role="status" data-liq-heatmap-notice>{liqNotice}</div>}
+              {liqRefreshing === symbol && <div className="liq-refresh-status" role="status" data-liq-refreshing>刷新清算中… (10–60 s)</div>}
+              {liqEmpty && liqEmpty.symbol === symbol && liqRefreshing !== symbol && <div className="liq-refresh-status liq-refresh-empty" role="status" data-liq-refresh-empty title={LIQ_REFRESH_EMPTY_TITLE}>{liqEmpty.label}</div>}
+              {replay?.phase === "pick" && <div className="replay-hint" role="status" data-replay-hint>{REPLAY_PICK_HINT}<button type="button" aria-label="Cancel replay" title="取消回放" onClick={() => setReplay(null)}>×</button></div>}
+              {replay?.phase === "active" && <div className="replay-controls" role="toolbar" aria-label="Replay controls" data-replay-cursor={replay.cursor}>
+                <span className="replay-badge" title="回放时间 (UTC)"><ReplayIcon />{new Date(replay.cursor * 1000).toISOString().slice(0, 16).replace("T", " ")}</span>
+                <button type="button" aria-label="Step back" title="后退一根 (Shift+←)" onClick={() => stepReplay(-1)}><StepBackIcon /></button>
+                <button type="button" aria-label={replay.playing ? "Pause replay" : "Play replay"} title={replay.playing ? "暂停" : "播放"} data-replay-play={replay.playing ? "on" : "off"} onClick={() => setReplay({ ...replay, playing: !replay.playing })}>{replay.playing ? <PauseIcon /> : <PlayIcon />}</button>
+                <button type="button" aria-label="Step forward" title="前进一根 (Shift+→)" onClick={() => stepReplay(1)}><StepForwardIcon /></button>
+                <select aria-label="Replay speed" title="回放速度" value={replay.speed} onChange={(event) => { const speed = Number(event.target.value) as ReplaySpeed; if ((REPLAY_SPEEDS as readonly number[]).includes(speed)) setReplay({ ...replay, speed }); }}>{REPLAY_SPEEDS.map((speed) => <option key={speed} value={speed}>{speed}×</option>)}</select>
+                <button type="button" className="replay-exit" aria-label="Exit replay" title={REPLAY_EXIT_LABEL} onClick={() => setReplay(null)}><ExitReplayIcon /></button>
+              </div>}
+              <AlertToasts toasts={alertFeed.toasts} onDismiss={alertFeed.dismiss} />
+              {liqToast && <div className="liq-refresh-toast" role="alert" data-liq-refresh-error><span>{liqToast}</span><button type="button" aria-label="Dismiss" onClick={() => setLiqToast(null)}>×</button></div>}
+              {textAnchor && textInputPosition && <form className="drawing-text-input" style={{ left: textInputPosition.x, top: textInputPosition.y }} onSubmit={commitDrawingText}>
+                <label><span>Chart label</span>
+                  {/* eslint-disable-next-line jsx-a11y/no-autofocus -- Text placement is a deliberate inline-edit action and should accept typing immediately. */}
+                  <input autoFocus value={drawingText} onChange={(event) => setDrawingText(event.target.value)} onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    drawingControllerRef.current?.cancel();
+                    if (!drawingControllerRef.current) clearDrawingTextEntry();
+                  }
+                }} /></label>
+              </form>}
+              {marketStatus.notice && candles.length > 0 && <div className="market-banner" role="status">{marketStatus.notice} Switch venue to try another feed.</div>}
+              {((showCvdPane && !cvdModel.available) || (showOiPane && !oiModel.available) || (showLargeOrderSr && largeOrderNotice) || (showLargeTrades && largeTradeNotice)) && (
+                <div className="pane-empty-notice" role="status">
+                  {[
+                    showCvdPane && !cvdModel.available ? (cvdModel.emptyNotice || cvdError || CVD_PANE_EMPTY) : null,
+                    showOiPane && !oiModel.available ? shortCopy(oiHistoryNotice, oiModel.emptyNotice || OI_PANE_EMPTY) : null,
+                    showLargeOrderSr && largeOrderNotice ? largeOrderNotice : null,
+                    showLargeTrades && largeTradeNotice ? largeTradeNotice : null,
+                  ].filter(Boolean).join(" ")}
+                </div>
+              )}
+              {loading && !marketStatus.error && <div className="chart-loading">Loading market data…</div>}
+              {marketStatus.error && !candles.length && <div className="chart-loading market-feed-error" role="alert">{marketStatus.error}</div>}
+              </div>
+            </div>
+          </>
+        );
+      case "pine":
+        return (
+          <>
+            <div className="panel-header"><div className="tabs"><button className={`tab-button ${activeTab === "pine" ? "active" : ""}`} onClick={() => setActiveTab("pine")}>Pine Editor</button><button className={`tab-button ${activeTab === "console" ? "active" : ""}`} onClick={() => setActiveTab("console")}>Console</button></div><div className="editor-actions"><button className="popout-button" aria-label="Open Pine editor in new tab" title="Open Pine editor in new tab" onClick={openPineEditorTab}>↗ New tab</button><button className="run-button" onClick={runPine} disabled={running} title="Add or update script on chart (Cmd/Ctrl+Enter)">{running ? "Applying…" : pineApplied ? "↻ Update on chart" : "▶ Add to chart"}</button></div></div>
+            <div className="editor-body" ref={editorBodyRef} style={{ gridTemplateRows: `minmax(36px, 1fr) 7px ${visibleConsoleHeight}px` }}>
+              <div className="code-wrap"><pre className="line-numbers">{lineCount}</pre><textarea aria-label="Pine Script editor" className="code-editor" spellCheck={false} value={pine} onChange={(e) => savePineSource(e.target.value)} /></div>
+              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- ARIA separators become interactive when focusable and expose aria-valuenow. */}
+              <div className="editor-splitter" role="separator" aria-label="Resize compiler console" aria-orientation="horizontal" aria-valuemin={20} aria-valuemax={Math.max(20, (editorBodyRef.current?.clientHeight ?? 245) - COLLAPSED_PANEL_HEIGHT - 43)} aria-valuenow={Math.round(visibleConsoleHeight)} tabIndex={0} onPointerDown={startConsoleResize} onKeyDown={resizeConsoleWithKeyboard} onDoubleClick={() => setConsoleHeight(82)}><span /></div>
+              <aside className="console"><strong>Compiler output</strong><span className={consoleKind === "normal" ? "" : consoleKind}>{consoleText}</span></aside>
+            </div>
+          </>
+        );
+      case "advanced":
+        return (
+          <div className="advanced-panel">
+            <div className="advanced-tabs" role="tablist" aria-label="Advanced sections">
+              <button type="button" role="tab" data-advanced-tab="derivatives" aria-selected={advancedTab === "derivatives"} className={advancedTab === "derivatives" ? "active" : ""} onClick={() => setAdvancedTab("derivatives")}>Derivatives</button>
+              <button type="button" role="tab" data-advanced-tab="options" aria-selected={advancedTab === "options"} className={advancedTab === "options" ? "active" : ""} onClick={() => setAdvancedTab("options")}>Options</button>
+              <button type="button" role="tab" data-advanced-tab="order-flow" aria-selected={advancedTab === "order-flow"} className={advancedTab === "order-flow" ? "active" : ""} onClick={() => setAdvancedTab("order-flow")}>Order Flow</button>
+              {advancedTab === "derivatives" ? <select aria-label="Derivatives exchange" value={derivativesExchange} onChange={(event) => { const venue = event.target.value; if (isMarketVenue(venue)) setDerivativesExchange(venue); }}>{venueOptions()}</select> : null}
+            </div>
+            <div className="advanced-tab-body" hidden={advancedTab !== "derivatives"}>
+              <div className="metric-grid">
+                <button type="button" className={`metric-card pane-toggle ${showOiPane ? "active" : ""}`} aria-label="Toggle open interest pane" aria-pressed={showOiPane} title={showOiPane ? "Hide open interest pane" : "Show open interest pane"} onClick={() => setShowOiPane((value) => !value)}>
+                  <span>Open interest</span>
+                  <strong>${formatCompact(derivatives?.openInterestValue ?? null)}</strong>
+                  <small>{formatCompact(derivatives?.openInterestAmount ?? null)} {symbol.replace("USDT", "")}</small>
+                </button>
+                <div className="metric-card"><span>Funding / 8h</span><strong className={(derivatives?.fundingRate ?? 0) >= 0 ? "positive" : "negative"}>{derivatives?.fundingRate == null ? "—" : `${(derivatives.fundingRate * 100).toFixed(4)}%`}</strong><small>{derivatives?.nextFundingTimestamp ? `Next ${new Date(derivatives.nextFundingTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Current rate"}</small></div>
+                <div className="metric-card"><span>Mark price</span><strong>{fmtPrice(derivatives?.markPrice ?? null)}</strong><small>Fair price</small></div>
+                <div className="metric-card"><span>Basis</span><strong className={((derivatives?.markPrice ?? 0) - (derivatives?.indexPrice ?? 0)) >= 0 ? "positive" : "negative"}>{derivatives?.markPrice && derivatives?.indexPrice ? `${(((derivatives.markPrice - derivatives.indexPrice) / derivatives.indexPrice) * 100).toFixed(3)}%` : "—"}</strong><small>Mark vs index</small></div>
+              </div>
+              <div className="data-source"><span>{derivativesNotice || "Pine: open_interest · funding_rate · cvd_perp"}</span><code>CCXT · {derivatives?.exchange || derivativesExchange}</code></div>
+            </div>
+            <div className="advanced-tab-body" hidden={advancedTab !== "options"}>
+              <OptionsExpiryCard />
+            </div>
+            <div className="advanced-tab-body" hidden={advancedTab !== "order-flow"}>
+              <div className="metric-grid">
+                <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
+                  <span>Perp CVD</span>
+                  <strong className={signedClass(cvd?.perp.available ? cvd.perp.cvd : null)}>{cvd?.perp.available ? formatSigned(cvd.perp.cvd) : "—"}</strong>
+                  <small>{cvd?.perp.available ? summarizeCvdWindow(cvd.perp) : shortCopy(cvd?.perp.reason, "No perp trades")}</small>
+                  {cvd?.perp.available && <CvdSpark bars={cvd.perp.spark.length > 1 ? cvd.perp.spark : cvd.perp.bars} />}
+                </button>
+                <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
+                  <span>Spot CVD</span>
+                  <strong className={signedClass(cvd?.spot.available ? cvd.spot.cvd : null)}>{cvd?.spot.available ? formatSigned(cvd.spot.cvd) : "—"}</strong>
+                  <small>{cvd?.spot.available ? summarizeCvdWindow(cvd.spot) : shortCopy(cvd?.spot.reason, "No spot trades")}</small>
+                  {cvd?.spot.available && <CvdSpark bars={cvd.spot.spark.length > 1 ? cvd.spot.spark : cvd.spot.bars} />}
+                </button>
+                <div className="metric-card">
+                  <span>Futures − spot</span>
+                  <strong className={signedClass(cvd?.comparison.perpMinusSpotDelta ?? null)}>{formatSigned(cvd?.comparison.perpMinusSpotDelta ?? null)}</strong>
+                  <small>{cvd?.comparison.available ? "CVD spread · base size" : "Comparison unavailable"}</small>
+                </div>
+                <div className="metric-card">
+                  <span>Force source</span>
+                  <strong>{cvd?.comparison.dominantBook === "perp" ? "Perps" : cvd?.comparison.dominantBook === "spot" ? "Spot" : cvd?.comparison.dominantBook === "balanced" ? "Balanced" : "—"}</strong>
+                  <small>Perp {cvd?.comparison.perpAggression ?? "—"} · spot {cvd?.comparison.spotAggression ?? "—"}</small>
+                </div>
+              </div>
+              <p className="force-read">{shortCopy(cvd?.comparison.interpretation, cvd ? "Waiting for public trades." : (cvdError || "Waiting for public trades."))}</p>
+              {cvd?.notice ? <p className="force-read muted">{shortCopy(cvd.notice)}</p> : null}
+              <div className="data-source"><span>CVD from public trades</span><code>{venueLabel(cvd?.venue || derivativesExchange)} · {INTERVALS.find((item) => item.value === interval)?.label}</code></div>
+            </div>
+          </div>
+        );
+      case "alerts":
+        return (
+          <div className="alerts-panel-body">
+            <AlertManager feed={alertFeed} onCreate={() => setShowAlertForm(true)} />
+          </div>
+        );
+      case "ai":
+        return <AiAnalystDrawer open onClose={() => toggleWorkspacePanel("ai")} snapshot={aiSnapshot as Parameters<typeof AiAnalystDrawer>[0]["snapshot"]} />;
+      case "liq-breaks":
+        return <LiqBreaksPanel symbol={symbol} variant="tile" />;
+      case "key-levels":
+        return keyLevelRows.length
+          ? <KeyLevelsLadder rows={keyLevelRows} asOf={keyLevels?.asOf ?? null} docked />
+          : <p className="tile-panel-empty">Key levels appear after the overlay snapshot loads. Turn on Key Levels from the chart toolbar if needed.</p>;
+      case "large-orders":
+        return (
+          <LargeOrderDock
+            docked
+            showUnfilled
+            showExecuted
+            walls={displayedWalls}
+            trades={topTrades}
+            now={wallClock}
+            minNotional={minNotional}
+            onMinNotional={applyMinNotional}
+            range={wallRange}
+            onRange={applyWallRange}
+            notice={[largeOrderNotice, largeTradeNotice].filter(Boolean).join(" ") || null}
+          />
+        );
+      default:
+        return null;
+    }
   };
 
   return (
@@ -1818,196 +1953,18 @@ export function TradingWorkspace() {
       <header className="topbar">
         <div className="brand"><span className="brand-mark">TH</span><span>Trading Hub</span><small>crypto workspace</small></div>
         <button className="market-switcher" aria-label="Search symbols (Cmd/Ctrl+K)" title="Search symbols (Cmd/Ctrl+K)" onClick={() => setSymbolSearchOpen(true)}><span className="coin-badge">{symbol === "BTCUSDT" ? "₿" : symbol.slice(0, 1)}</span><span className="market-copy"><strong>{symbol.replace("USDT", " / USDT")}</strong><span>Perpetual · {venueLabel(chartVenue)}</span></span><span className="market-chevron">⌄</span></button>
-        <div className="top-actions"><nav className="desk-nav" aria-label="Data pages"><Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link><Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link><Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link><Link prefetch={false} className="desk-link" href="/settings">Settings</Link></nav><button className="ai-button" onClick={() => setAiOpen(true)}><span>✦</span> AI Analyst <em>BYOK</em></button><button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button><button type="button" className={`side-panel-toggle${sidePanelCollapsed ? " collapsed" : ""}`} aria-label={sidePanelCollapsed ? "Expand right panel" : "Collapse right panel"} title={sidePanelCollapsed ? "Expand right panel" : "Collapse right panel"} aria-expanded={!sidePanelCollapsed} aria-controls="th-right-panel" onClick={toggleSidePanel}><PanelRightIcon collapsed={sidePanelCollapsed} /></button></div>
+        <div className="top-actions"><nav className="desk-nav" aria-label="Data pages"><Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link><Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link><Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link><Link prefetch={false} className="desk-link" href="/settings">Settings</Link></nav><button className="ai-button" onClick={() => toggleWorkspacePanel("ai")}><span>✦</span> AI Analyst <em>BYOK</em></button><button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button><LayoutMenu key={layoutMenuNonce} tree={layoutTree} onTogglePanel={toggleWorkspacePanel} onPreset={(name) => commitWorkspacePreset(name)} onReset={() => commitWorkspacePreset("default-desk")} /></div>
       </header>
 
-      <section className={`workspace${sidePanelCollapsed ? " side-collapsed" : ""}`} style={{ ["--side-panel-width" as string]: `${sidePanelCollapsed ? 0 : sidePanelWidth}px` }}>
-        <section className="main-area" style={{ gridTemplateRows: `45px minmax(220px, 1fr) ${panelHeight}px` }}>
-          <div className="chart-toolbar">
-            <div className="toolbar-cluster">
-              <button className="toolbar-symbol-button" aria-label="Search symbols (Cmd/Ctrl+K)" title="Search symbols (Cmd/Ctrl+K)" onClick={() => setSymbolSearchOpen(true)}><strong>{symbol.replace("USDT", " / USDT")}</strong><span>⌄</span></button><span className="toolbar-separator" />
-              {INTERVALS.map((item) => <button key={item.value} onClick={() => { beginMarketLoad(); setInterval(item.value); }} className={`time-button ${interval === item.value ? "active" : ""}`}>{item.label}</button>)}
-              <span className="toolbar-separator" />
-              <IndicatorsMenu added={studyAdded} pineApplied={pineApplied} onToggleStudy={toggleStudyFromMenu} onAddPine={runPine} open={indicatorsOpen} onOpenChange={setIndicatorsOpen} />
-              <OverlayToggles
-                unfilledLargeOrdersVisible={showLargeOrderSr}
-                onUnfilledLargeOrdersToggle={() => setShowLargeOrderSr((value) => !value)}
-                executedLargeTradesVisible={showLargeTrades}
-                onExecutedLargeTradesToggle={() => setShowLargeTrades((value) => !value)}
-                liqHeatmapVisible={showLiqHeatmap}
-                onLiqHeatmapToggle={() => setShowLiqHeatmap((value) => !value)}
-                keyLevelsVisible={showKeyLevels}
-                onKeyLevelsToggle={() => setShowKeyLevels((value) => !value)}
-                liqRefreshState={liqRefreshState}
-                liqRefreshCooldownSec={liqCooldownSec}
-                onLiqRefresh={refreshLiqZones}
-              />
-              <LiqBreaksPanel symbol={symbol} variant="studio" />
-            </div>
-            <div className="toolbar-cluster"><button className={`chart-replay-button${replay ? " active" : ""}`} data-replay={replay?.phase ?? "off"} aria-pressed={!!replay} aria-label="Bar replay" title={replay ? REPLAY_TOOLTIP_ON : REPLAY_TOOLTIP} onClick={() => setReplay(replay ? null : { phase: "pick", symbol })}><ReplayIcon /></button><button className="chart-alert-button" aria-label="Create alert (Alt+A)" title={replay ? "Alerts are disabled during replay" : "Create alert (Alt+A)"} disabled={!!replay} onClick={() => setShowAlertForm(true)}><span aria-hidden="true">◷</span> Alert</button><span className="toolbar-separator" /><select aria-label="Chart market venue" className="toolbar-venue-select" value={chartVenue} onChange={(event) => { const venue = event.target.value; if (!isMarketVenue(venue)) return; beginMarketLoad(); setChartVenue(venue); }}>{venueOptions()}</select><span className="toolbar-separator" /><span className={`live-dot ${marketStatus.phase === "error" ? "error" : connected ? "online" : marketStatus.phase === "polling" ? "polling" : ""}`} /><span className="live-copy">{marketStatus.phase === "error" ? "Market error" : marketStatus.phase === "live" ? `Live · ${venueLabel(activeVenue)}` : marketStatus.phase === "polling" ? `Polling · ${venueLabel(activeVenue)}` : "Connecting"}</span><span className="toolbar-separator" /><select aria-label="History bars" title="Bars of history to load" className="toolbar-venue-select toolbar-bars-select" value={barCount} onChange={(event) => writeBarCountPref(Number(event.target.value))}>{CHART_BAR_COUNT_OPTIONS.map((count) => <option key={count} value={count}>{count.toLocaleString("en-US")} bars</option>)}</select><button className="time-button" title="Fit all bars and auto-scale price" onClick={() => fitChartView(chartRef.current)}>Fit</button></div>
-          </div>
-
-          <div className="chart-region">
-            <DrawingToolbar
-              activeTool={activeDrawingTool}
-              favorites={favorites}
-              modes={drawingModes}
-              drawingsCount={drawings.length}
-              indicatorCount={removableIndicatorIds(indicatorFlags).length}
-              onToolChange={changeDrawingToolFromToolbar}
-              onToggleFavorite={toggleFavorite}
-              onToggleMode={toggleDrawingModeFlag}
-              onZoom={zoomChart}
-              onRemove={removeChartItems}
-            />
-            <div className={`chart-stage ${drawingCursorClass}`} data-drawing-phase={drawingSession.phase} data-drawing-count={drawings.length} data-cvd-pane={showCvdPane ? "on" : "off"} data-oi-pane={showOiPane ? "on" : "off"} data-large-order-sr={showLargeOrderSr ? "on" : "off"} data-large-trades={showLargeTrades ? "on" : "off"} data-large-order-list={showLargeOrderSr || showLargeTrades ? "on" : "off"} data-liq-heatmap={showLiqHeatmap ? "on" : "off"} data-replay-active={replayCursor != null ? "on" : "off"} data-liq-anchor={liqAnchorTime ?? ""} data-last-visible={candles.at(-1)?.time ?? ""}>
-            <div className="chart-legend">
-              <div className="market-head"><h1>{symbol.replace("USDT", "/USDT")} Perpetual</h1><span className="exchange-pill">{venueLabel(activeVenue).toUpperCase()}</span></div>
-              <div className="quote-line"><span className="price" data-price-precision={pricePrecision ?? ""}>{fmtPrice(last?.close ?? null)}</span><span className={change >= 0 ? "positive" : "negative"}>{change >= 0 ? "+" : ""}{change.toFixed(2)}%</span><span>H {fmtPrice(last?.high ?? null)}</span><span>L {fmtPrice(last?.low ?? null)}</span></div>
-              <ChartStudyLegend rows={legendRows} onToggleVisible={toggleStudyVisible} onRemove={removeStudy} />
-              {showLiqHeatmap && <div className="indicator-label" data-liq-heatmap-legend="on"><span data-liq-legend="above"><i style={{ background: `rgba(${LIQ_SHORT_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_SHORT_RGB})` }} />{LIQ_LEGEND_ABOVE}</span><span data-liq-legend="below"><i style={{ background: `rgba(${LIQ_LONG_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_LONG_RGB})` }} />{LIQ_LEGEND_BELOW}</span>{liqZones.length > 0 && <span data-liq-zone-count={liqZones.length}>{liqZones.length} zone{liqZones.length > 1 ? "s" : ""}</span>}{liqZones.length > 0 && <span className="liq-risk-key" data-liq-legend-risk><i className="liq-risk-medium" data-border-px={liqZoneBorderWidth("中")} />{LIQ_LEGEND_RISK_MEDIUM}<i className="liq-risk-high" data-border-px={liqZoneBorderWidth("高")} />{LIQ_LEGEND_RISK_HIGH}<i className="liq-risk-extreme" data-border-px={liqZoneBorderWidth("极高")} />{LIQ_LEGEND_RISK_EXTREME}</span>}{liqUpdatedLabel && <span className="liq-updated" data-liq-updated>{liqUpdatedLabel}</span>}{liqVenuesFailed.length > 0 && <span className="liq-venues-warning" role="note" data-liq-venues-failed={liqVenuesFailed.join(",")} title={replay ? `No historical OI for replay: ${liqVenuesFailed.join(", ")}` : `Estimator could not reach: ${liqVenuesFailed.join(", ")}`}>⚠ {replay ? `回放不可用 unavailable: ${liqVenuesFailed.join(", ")}` : `${liqVenuesFailed.length} venue${liqVenuesFailed.length > 1 ? "s" : ""} failed`}</span>}{liqZones.length > 0 && !replay && <button type="button" className={`liq-zone-bell${zoneAlertsOn ? " active" : ""}`} data-liq-zone-alert={zoneAlertsOn ? "on" : "off"} aria-pressed={zoneAlertsOn} aria-label={ZONE_ALERT_LABEL} title={zoneAlertError ?? `${ZONE_ALERT_LABEL}${zoneAlertsOn ? "（已开启）" : ""}`} disabled={zoneAlertBusy} onClick={() => void toggleZoneAlerts()}>{zoneAlertsOn ? "🔔" : "🔕"}</button>}<button type="button" className="indicator-remove" aria-label="Remove liquidation heatmap" title="Hide liquidation heatmap" onClick={() => setShowLiqHeatmap(false)}>×</button></div>}
-            </div>
-            {(showLargeOrderSr || showLargeTrades) && <LargeOrderDock
-              showUnfilled={showLargeOrderSr}
-              showExecuted={showLargeTrades}
-              walls={displayedWalls}
-              trades={topTrades}
-              now={wallClock}
-              minNotional={minNotional}
-              onMinNotional={applyMinNotional}
-              range={wallRange}
-              onRange={applyWallRange}
-              notice={[showLargeOrderSr ? largeOrderNotice : null, showLargeTrades ? largeTradeNotice : null].filter(Boolean).join(" ") || null}
-            />}
-            {showKeyLevels && keyLevels && keyLevels.symbol === symbol && (
-              <KeyLevelsLadder
-                rows={buildKeyLevelLadder({
-                  markPrice: keyLevels.markPrice,
-                  clusters: keyLevels.clusters,
-                  maxPain: keyLevels.maxPain,
-                  walls: keyLevels.walls,
-                })}
-                asOf={keyLevels.asOf}
-              />
-            )}
-            <div className="chart-canvas" ref={chartHost} />
-            {showLiqHeatmap && <div ref={liqTipRef} className="liq-heatmap-tip" role="tooltip" hidden />}
-            {showLargeOrderSr && <div ref={wallTipRef} className="liq-heatmap-tip wall-zone-tip" role="tooltip" data-wall-zone-tip hidden />}
-            {showLiqHeatmap && liqNotice && <div className="liq-heatmap-notice" role="status" data-liq-heatmap-notice>{liqNotice}</div>}
-            {liqRefreshing === symbol && <div className="liq-refresh-status" role="status" data-liq-refreshing>刷新清算中… (10–60 s)</div>}
-            {liqEmpty && liqEmpty.symbol === symbol && liqRefreshing !== symbol && <div className="liq-refresh-status liq-refresh-empty" role="status" data-liq-refresh-empty title={LIQ_REFRESH_EMPTY_TITLE}>{liqEmpty.label}</div>}
-            {replay?.phase === "pick" && <div className="replay-hint" role="status" data-replay-hint>{REPLAY_PICK_HINT}<button type="button" aria-label="Cancel replay" title="取消回放" onClick={() => setReplay(null)}>×</button></div>}
-            {replay?.phase === "active" && <div className="replay-controls" role="toolbar" aria-label="Replay controls" data-replay-cursor={replay.cursor}>
-              <span className="replay-badge" title="回放时间 (UTC)"><ReplayIcon />{new Date(replay.cursor * 1000).toISOString().slice(0, 16).replace("T", " ")}</span>
-              <button type="button" aria-label="Step back" title="后退一根 (Shift+←)" onClick={() => stepReplay(-1)}><StepBackIcon /></button>
-              <button type="button" aria-label={replay.playing ? "Pause replay" : "Play replay"} title={replay.playing ? "暂停" : "播放"} data-replay-play={replay.playing ? "on" : "off"} onClick={() => setReplay({ ...replay, playing: !replay.playing })}>{replay.playing ? <PauseIcon /> : <PlayIcon />}</button>
-              <button type="button" aria-label="Step forward" title="前进一根 (Shift+→)" onClick={() => stepReplay(1)}><StepForwardIcon /></button>
-              <select aria-label="Replay speed" title="回放速度" value={replay.speed} onChange={(event) => { const speed = Number(event.target.value) as ReplaySpeed; if ((REPLAY_SPEEDS as readonly number[]).includes(speed)) setReplay({ ...replay, speed }); }}>{REPLAY_SPEEDS.map((speed) => <option key={speed} value={speed}>{speed}×</option>)}</select>
-              <button type="button" className="replay-exit" aria-label="Exit replay" title={REPLAY_EXIT_LABEL} onClick={() => setReplay(null)}><ExitReplayIcon /></button>
-            </div>}
-            <AlertToasts toasts={alertFeed.toasts} onDismiss={alertFeed.dismiss} />
-            {liqToast && <div className="liq-refresh-toast" role="alert" data-liq-refresh-error><span>{liqToast}</span><button type="button" aria-label="Dismiss" onClick={() => setLiqToast(null)}>×</button></div>}
-            {textAnchor && textInputPosition && <form className="drawing-text-input" style={{ left: textInputPosition.x, top: textInputPosition.y }} onSubmit={commitDrawingText}>
-              <label><span>Chart label</span>
-                {/* eslint-disable-next-line jsx-a11y/no-autofocus -- Text placement is a deliberate inline-edit action and should accept typing immediately. */}
-                <input autoFocus value={drawingText} onChange={(event) => setDrawingText(event.target.value)} onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  drawingControllerRef.current?.cancel();
-                  if (!drawingControllerRef.current) clearDrawingTextEntry();
-                }
-              }} /></label>
-            </form>}
-            {marketStatus.notice && candles.length > 0 && <div className="market-banner" role="status">{marketStatus.notice} Switch venue to try another feed.</div>}
-            {((showCvdPane && !cvdModel.available) || (showOiPane && !oiModel.available) || (showLargeOrderSr && largeOrderNotice) || (showLargeTrades && largeTradeNotice)) && (
-              <div className="pane-empty-notice" role="status">
-                {[
-                  showCvdPane && !cvdModel.available ? (cvdModel.emptyNotice || cvdError || CVD_PANE_EMPTY) : null,
-                  showOiPane && !oiModel.available ? shortCopy(oiHistoryNotice, oiModel.emptyNotice || OI_PANE_EMPTY) : null,
-                  showLargeOrderSr && largeOrderNotice ? largeOrderNotice : null,
-                  showLargeTrades && largeTradeNotice ? largeTradeNotice : null,
-                ].filter(Boolean).join(" ")}
-              </div>
-            )}
-            {loading && !marketStatus.error && <div className="chart-loading">Loading market data…</div>}
-            {marketStatus.error && !candles.length && <div className="chart-loading market-feed-error" role="alert">{marketStatus.error}</div>}
-            </div>
-          </div>
-
-          <section className={`bottom-panel ${panelCollapsed ? "collapsed" : ""}`}>
-            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- ARIA separators become interactive when focusable and expose aria-valuenow. */}
-            <div className="panel-resize-handle" role="separator" aria-label="Resize Pine editor panel" aria-orientation="horizontal" aria-valuemin={COLLAPSED_PANEL_HEIGHT} aria-valuemax={700} aria-valuenow={Math.round(panelHeight)} tabIndex={0} onPointerDown={startPanelResize} onKeyDown={resizePanelWithKeyboard} onDoubleClick={() => {
-              if (panelCollapsed) setPanelHeight(lastExpandedPanelHeightRef.current);
-              else { lastExpandedPanelHeightRef.current = panelHeight; setPanelHeight(COLLAPSED_PANEL_HEIGHT); }
-            }}><span /></div>
-            <div className="panel-header"><div className="tabs"><button className={`tab-button ${activeTab === "pine" ? "active" : ""}`} onClick={() => { setActiveTab("pine"); if (panelCollapsed) setPanelHeight(lastExpandedPanelHeightRef.current); }}>Pine Editor</button><button className={`tab-button ${activeTab === "console" ? "active" : ""}`} onClick={() => { setActiveTab("console"); if (panelCollapsed) setPanelHeight(lastExpandedPanelHeightRef.current); }}>Console</button></div><div className="editor-actions">{panelCollapsed ? <button className="panel-collapse-button" aria-label="Expand bottom panel" title="Expand bottom panel" onClick={() => setPanelHeight(lastExpandedPanelHeightRef.current)}>⌃</button> : <><button className="popout-button" aria-label="Open Pine editor in new tab" title="Open Pine editor in new tab" onClick={openPineEditorTab}>↗ New tab</button><button className="run-button" onClick={runPine} disabled={running} title="Add or update script on chart (Cmd/Ctrl+Enter)">{running ? "Applying…" : pineApplied ? "↻ Update on chart" : "▶ Add to chart"}</button><button className="panel-collapse-button" aria-label="Collapse bottom panel" title="Collapse bottom panel" onClick={() => { lastExpandedPanelHeightRef.current = panelHeight; setPanelHeight(COLLAPSED_PANEL_HEIGHT); }}>⌄</button></>}</div></div>
-            {!panelCollapsed && <div className="editor-body" ref={editorBodyRef} style={{ gridTemplateRows: `minmax(36px, 1fr) 7px ${visibleConsoleHeight}px` }}>
-              <div className="code-wrap"><pre className="line-numbers">{lineCount}</pre><textarea aria-label="Pine Script editor" className="code-editor" spellCheck={false} value={pine} onChange={(e) => savePineSource(e.target.value)} /></div>
-              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- ARIA separators become interactive when focusable and expose aria-valuenow. */}
-              <div className="editor-splitter" role="separator" aria-label="Resize compiler console" aria-orientation="horizontal" aria-valuemin={20} aria-valuemax={Math.max(20, panelHeight - COLLAPSED_PANEL_HEIGHT - 43)} aria-valuenow={Math.round(visibleConsoleHeight)} tabIndex={0} onPointerDown={startConsoleResize} onKeyDown={resizeConsoleWithKeyboard} onDoubleClick={() => setConsoleHeight(82)}><span /></div>
-              <aside className="console"><strong>Compiler output</strong><span className={consoleKind === "normal" ? "" : consoleKind}>{consoleText}</span></aside>
-            </div>}
-          </section>
-        </section>
-
-        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- ARIA separators become interactive when focusable and expose aria-valuenow. */}
-        <div className="side-panel-resize-handle" role="separator" aria-label="Resize right panel" aria-orientation="vertical" aria-controls="th-right-panel" aria-valuemin={0} aria-valuemax={maxSidePanelWidth(typeof window === "undefined" ? 0 : window.innerWidth)} aria-valuenow={sidePanelCollapsed ? 0 : sidePanelWidth} tabIndex={0} onPointerDown={startSidePanelResize} onKeyDown={resizeSidePanelWithKeyboard} onDoubleClick={toggleSidePanel}><span /></div>
-        <aside className="right-panel" id="th-right-panel" hidden={sidePanelCollapsed} aria-labelledby="th-right-panel-title">
-          <header className="right-panel-header"><h2 className="right-panel-title" id="th-right-panel-title">Advanced Analytics</h2></header>
-          <SideSection
-            title="Derivatives pulse"
-            storageKey={DERIVATIVES_SECTION_KEY}
-            extra={<select aria-label="Derivatives exchange" value={derivativesExchange} onChange={(event) => { const venue = event.target.value; if (isMarketVenue(venue)) setDerivativesExchange(venue); }}>{venueOptions()}</select>}
-          >
-            <div className="metric-grid">
-              <button type="button" className={`metric-card pane-toggle ${showOiPane ? "active" : ""}`} aria-label="Toggle open interest pane" aria-pressed={showOiPane} title={showOiPane ? "Hide open interest pane" : "Show open interest pane"} onClick={() => setShowOiPane((value) => !value)}>
-                <span>Open interest</span>
-                <strong>${formatCompact(derivatives?.openInterestValue ?? null)}</strong>
-                <small>{formatCompact(derivatives?.openInterestAmount ?? null)} {symbol.replace("USDT", "")}</small>
-              </button>
-              <div className="metric-card"><span>Funding / 8h</span><strong className={(derivatives?.fundingRate ?? 0) >= 0 ? "positive" : "negative"}>{derivatives?.fundingRate == null ? "—" : `${(derivatives.fundingRate * 100).toFixed(4)}%`}</strong><small>{derivatives?.nextFundingTimestamp ? `Next ${new Date(derivatives.nextFundingTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Current rate"}</small></div>
-              <div className="metric-card"><span>Mark price</span><strong>{fmtPrice(derivatives?.markPrice ?? null)}</strong><small>Fair price</small></div>
-              <div className="metric-card"><span>Basis</span><strong className={((derivatives?.markPrice ?? 0) - (derivatives?.indexPrice ?? 0)) >= 0 ? "positive" : "negative"}>{derivatives?.markPrice && derivatives?.indexPrice ? `${(((derivatives.markPrice - derivatives.indexPrice) / derivatives.indexPrice) * 100).toFixed(3)}%` : "—"}</strong><small>Mark vs index</small></div>
-            </div>
-            <div className="data-source"><span>{derivativesNotice || "Pine: open_interest · funding_rate · cvd_perp"}</span><code>CCXT · {derivatives?.exchange || derivativesExchange}</code></div>
-          </SideSection>
-          <SideSection title="Options expiry" storageKey={OPTIONS_SECTION_KEY}>
-            <OptionsExpiryCard />
-          </SideSection>
-          <SideSection title="Order flow" storageKey={ORDER_FLOW_SECTION_KEY}>
-            <div className="metric-grid">
-              <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
-                <span>Perp CVD</span>
-                <strong className={signedClass(cvd?.perp.available ? cvd.perp.cvd : null)}>{cvd?.perp.available ? formatSigned(cvd.perp.cvd) : "—"}</strong>
-                <small>{cvd?.perp.available ? summarizeCvdWindow(cvd.perp) : shortCopy(cvd?.perp.reason, "No perp trades")}</small>
-                {cvd?.perp.available && <CvdSpark bars={cvd.perp.spark.length > 1 ? cvd.perp.spark : cvd.perp.bars} />}
-              </button>
-              <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
-                <span>Spot CVD</span>
-                <strong className={signedClass(cvd?.spot.available ? cvd.spot.cvd : null)}>{cvd?.spot.available ? formatSigned(cvd.spot.cvd) : "—"}</strong>
-                <small>{cvd?.spot.available ? summarizeCvdWindow(cvd.spot) : shortCopy(cvd?.spot.reason, "No spot trades")}</small>
-                {cvd?.spot.available && <CvdSpark bars={cvd.spot.spark.length > 1 ? cvd.spot.spark : cvd.spot.bars} />}
-              </button>
-              <div className="metric-card">
-                <span>Futures − spot</span>
-                <strong className={signedClass(cvd?.comparison.perpMinusSpotDelta ?? null)}>{formatSigned(cvd?.comparison.perpMinusSpotDelta ?? null)}</strong>
-                <small>{cvd?.comparison.available ? "CVD spread · base size" : "Comparison unavailable"}</small>
-              </div>
-              <div className="metric-card">
-                <span>Force source</span>
-                <strong>{cvd?.comparison.dominantBook === "perp" ? "Perps" : cvd?.comparison.dominantBook === "spot" ? "Spot" : cvd?.comparison.dominantBook === "balanced" ? "Balanced" : "—"}</strong>
-                <small>Perp {cvd?.comparison.perpAggression ?? "—"} · spot {cvd?.comparison.spotAggression ?? "—"}</small>
-              </div>
-            </div>
-            <p className="force-read">{shortCopy(cvd?.comparison.interpretation, cvd ? "Waiting for public trades." : (cvdError || "Waiting for public trades."))}</p>
-            {cvd?.notice ? <p className="force-read muted">{shortCopy(cvd.notice)}</p> : null}
-            <div className="data-source"><span>CVD from public trades</span><code>{venueLabel(cvd?.venue || derivativesExchange)} · {INTERVALS.find((item) => item.value === interval)?.label}</code></div>
-          </SideSection>
-          <SideSection title="Alerts" storageKey={ALERTS_SECTION_KEY} badge={alertFeed.alerts.filter((a) => a.status === "active").length || null}>
-            <AlertManager feed={alertFeed} onCreate={() => setShowAlertForm(true)} />
-          </SideSection>
-        </aside>
+      <section className="workspace">
+        <TilingWorkspace
+          tree={layoutTree}
+          onTreeChange={applyLayoutTree}
+          renderPanel={renderWorkspacePanel}
+          onAddPanelRequest={() => setLayoutMenuNonce((value) => value + 1)}
+        />
       </section>
+      {!openPanelIds.includes("ai") && <AiAnalystDrawer open={false} onClose={() => {}} snapshot={aiSnapshot as Parameters<typeof AiAnalystDrawer>[0]["snapshot"]} />}
       <AlertDialog open={showAlertForm} symbol={symbol} venue={chartVenue} interval={interval} lastPrice={last ? roundToTick(last.close, effectiveTick) : null} precision={pricePrecision} onClose={() => setShowAlertForm(false)} onCreated={() => void alertFeed.refresh()} />
       <SymbolSearchDialog
         open={symbolSearchOpen}
@@ -2017,49 +1974,6 @@ export function TradingWorkspace() {
         onSourcesOpenChange={setSourcesSheetOpen}
         onClose={closeSymbolSearch}
         onSelectMarket={selectMarket}
-      />
-      <AiAnalystDrawer
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        snapshot={{
-          symbol,
-          venue: activeVenue,
-          timeframe: INTERVALS.find((item) => item.value === interval)?.label ?? interval,
-          interval,
-          derivativesVenue: derivativesExchange,
-          candles,
-          lastPrice: last?.close ?? null,
-          ema9Visible: showFast && !fastHidden,
-          ema21Visible: showSlow && !slowHidden,
-          pineSource: pine,
-          pinePlots,
-          derivatives: derivatives ? {
-            sourceExchange: derivativesExchange,
-            openInterestUsd: derivatives.openInterestValue,
-            openInterestBase: derivatives.openInterestAmount,
-            fundingRate: derivatives.fundingRate,
-            markPrice: derivatives.markPrice,
-            indexPrice: derivatives.indexPrice,
-            nextFundingTimestamp: derivatives.nextFundingTimestamp,
-          } : null,
-          cvd: cvd?.perp.available
-            ? {
-                last: cvd.perp.cvd,
-                recent: (cvd.perp.spark.length > 1 ? cvd.perp.spark : cvd.perp.bars).slice(-30).map((bar) => ({
-                  time: String(bar.time),
-                  value: bar.cvd,
-                })),
-              }
-            : cvd?.spot.available
-              ? {
-                  last: cvd.spot.cvd,
-                  recent: (cvd.spot.spark.length > 1 ? cvd.spot.spark : cvd.spot.bars).slice(-30).map((bar) => ({
-                    time: String(bar.time),
-                    value: bar.cvd,
-                  })),
-                }
-              : null,
-        }}
       />
       <footer className="footer"><div className="status-group"><span className="tiny-dot" /><span>{venueLabel(activeVenue)} public feed</span><span data-bar-count={candles.length}>{candles.length.toLocaleString("en-US")} bars{olderLoading ? " · loading older…" : ""}</span><span>CCXT normalized</span><span>Pine v5 subset</span><span>AI context ready</span></div><span>UTC · Data for analysis only</span></footer>
     </main>
