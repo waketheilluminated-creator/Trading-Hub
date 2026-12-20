@@ -100,19 +100,15 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.doesNotMatch(html, /aria-label="Run custom Pine"/);
   assert.match(buttonOpeningTag(html, "Indicators"), /aria-expanded="false"/);
   assert.ok(html.indexOf('aria-label="Indicators"') < html.indexOf('class="chart-region"'), "Indicators button lives in the chart toolbar");
-  assert.match(html, /aria-label="Resize right panel"[^>]*aria-orientation="vertical"/);
-  assert.match(buttonOpeningTag(html, "Collapse right panel"), /aria-expanded="true"/);
-  assert.match(buttonOpeningTag(html, "Collapse right panel"), /aria-controls="th-right-panel"/);
-  assert.match(html, /<aside class="right-panel" id="th-right-panel" aria-labelledby="th-right-panel-title">/);
-  assert.match(html, /--side-panel-width:292px/);
-  // TH-UI-09: one "Advanced Analytics" panel title (h2) above the demoted h3 subsection headings.
-  const panelHtml = html.slice(html.indexOf('id="th-right-panel"'));
-  assert.match(panelHtml, /<h2 class="right-panel-title" id="th-right-panel-title">Advanced Analytics<\/h2>/);
-  assert.match(html, /aria-labelledby="th-right-panel-title"/);
-  assert.ok(panelHtml.indexOf("right-panel-title") < panelHtml.indexOf('class="section-kicker"'));
-  assert.equal((panelHtml.match(/<h3 class="section-kicker">/g) ?? []).length, 4);
-  assert.doesNotMatch(panelHtml.slice(0, panelHtml.indexOf("</aside>")), /<h2 class="section-kicker"/);
-  // TH-UI-08: every right-panel section has a title-row toggle that starts expanded on SSR.
+  assert.match(html, /data-testid="tile-workspace"/);
+  assert.match(html, /data-panel-id="chart"/);
+  assert.match(html, /data-panel-id="pine"/);
+  assert.match(html, /data-panel-id="derivatives"/);
+  assert.match(buttonOpeningTag(html, "Layout"), /aria-haspopup="menu"/);
+  // TH-UI-09: analytics tools keep demoted h3 subsection headings inside their tiles.
+  assert.equal((html.match(/<h3 class="section-kicker">/g) ?? []).length, 4);
+  assert.doesNotMatch(html, /<h2 class="section-kicker"/);
+  // TH-UI-08: every analytics section has a title-row toggle that starts expanded on SSR.
   const sectionToggles = html.match(/<button\b[^>]*class="section-toggle"[^>]*>/g) ?? [];
   assert.equal(sectionToggles.length, 4, "Derivatives pulse, Options expiry, Order flow, Alerts");
   for (const key of ["th-section-derivatives-open", "th-section-options-expiry-open", "th-section-order-flow-open", "th-section-alerts-open"]) {
@@ -122,11 +118,10 @@ test("server-renders the Trading Hub trading workspace", async () => {
     assert.match(tag, /type="button"/);
     assert.ok(html.includes(`id="${key}-body"`), `missing body for ${key}`);
   }
-  const panel = html.slice(html.indexOf('id="th-right-panel"'));
-  assert.equal((panel.match(/class="side-section/g) ?? []).length, (panel.match(/class="section-toggle"/g) ?? []).length, "no right-panel section without a toggle");
-  // TH-UI-07: theme toggle next to the panel toggle + pre-paint bootstrap in <head>.
+  assert.equal((html.match(/class="side-section/g) ?? []).length, (html.match(/class="section-toggle"/g) ?? []).length, "no analytics section without a toggle");
+  // TH-UI-07: theme toggle next to the layout control + pre-paint bootstrap in <head>.
   assert.match(buttonOpeningTag(html, "Switch to light theme"), /aria-pressed="false"/);
-  assert.ok(html.indexOf('aria-label="Switch to light theme"') < html.indexOf('aria-label="Collapse right panel"'));
+  assert.ok(html.indexOf('aria-label="Switch to light theme"') < html.indexOf('aria-label="Layout"'));
   const bootstrap = html.indexOf('id="th-theme-bootstrap"');
   assert.ok(bootstrap !== -1 && bootstrap < html.indexOf("<body"), "theme bootstrap runs in <head> before body paint");
   assert.match(html, /localStorage\.getItem\("th-theme"\)/);
@@ -134,7 +129,7 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /Backend data packs are ready/);
   assert.match(html, /Pine Editor/);
   assert.match(html, /Open Pine editor in new tab/);
-  assert.match(html, /Collapse bottom panel/);
+  assert.match(html, /Close Pine Console/);
   assert.doesNotMatch(html, /Toggle EMA 9/);
   assert.doesNotMatch(html, /Toggle EMA 21/);
   // Nothing is added by default, so the server-rendered legend is empty.
@@ -144,8 +139,8 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /Add to chart/);
   assert.match(html, /Create alert \(Alt\+A\)/);
   assert.match(html, /Search symbols \(Cmd\/Ctrl\+K\)/);
-  assert.match(html, /Resize Pine editor panel/);
-  assert.match(html, /aria-valuemin="37"/);
+  assert.match(html, /Resize columns/);
+  assert.match(html, /Resize rows/);
   assert.match(html, /Resize compiler console/);
   assert.match(html, /Compiler output/);
   assert.match(html, /Chart market venue/);

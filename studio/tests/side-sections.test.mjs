@@ -6,13 +6,10 @@ const workspace = readFileSync(new URL("../app/trading-workspace.tsx", import.me
 const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
 
 test("all right-panel sections use the shared collapsible SideSection", () => {
-  const start = workspace.indexOf('<aside className="right-panel"');
-  assert.notEqual(start, -1);
-  const panel = workspace.slice(start, workspace.indexOf("</aside>", start));
   for (const [title, key] of [["Derivatives pulse", "DERIVATIVES_SECTION_KEY"], ["Options expiry", "OPTIONS_SECTION_KEY"], ["Order flow", "ORDER_FLOW_SECTION_KEY"], ["Alerts", "ALERTS_SECTION_KEY"]]) {
-    assert.match(panel, new RegExp(`<SideSection[\\s\\S]{0,40}title="${title}"[\\s\\S]{0,40}storageKey=\\{${key}\\}`), title);
+    assert.match(workspace, new RegExp(`<SideSection[\\s\\S]{0,40}title="${title}"[\\s\\S]{0,40}storageKey=\\{${key}\\}`), title);
   }
-  assert.doesNotMatch(panel, /<section className="side-section"/, "no hand-rolled, non-collapsible sections");
+  assert.doesNotMatch(workspace, /<section className="side-section"/, "no hand-rolled, non-collapsible sections");
   assert.match(workspace, /const ALERTS_SECTION_KEY = "th-section-alerts-open"/);
 });
 
@@ -33,16 +30,12 @@ test("toggle is a real button with aria-expanded/aria-controls, the body is hidd
   for (const rule of toggleRules) assert.doesNotMatch(rule, /#[0-9a-f]{3,8}\b|rgba?\(/i, rule);
 });
 
-test("TH-UI-09: panel title is clearly larger and heavier than subsection headings", () => {
+test("TH-UI-09: tile panel titles stay readable against subsection headings", () => {
   const rule = (sel) => css.split("\n").find((line) => line.startsWith(`${sel} {`)) ?? "";
-  const size = (r) => Number(/font-size:([\d.]+)px/.exec(r)?.[1]);
-  const weight = (r) => Number(/font-weight:(\d+)/.exec(r)?.[1] ?? 400);
-  const title = rule(".right-panel-title");
   const kicker = rule(".section-kicker");
-  assert.ok(size(title) >= size(kicker) * 1.4, `${size(title)} vs ${size(kicker)}`);
-  assert.ok(weight(title) > weight(kicker));
-  assert.match(title, /color:var\(--ink\)/);
+  const tile = rule(".tile-panel-title");
+  assert.match(tile, /text-transform:uppercase/);
   assert.match(kicker, /color:var\(--muted\)/);
-  assert.match(rule(".right-panel-header"), /position:sticky/);
-  assert.match(rule(".right-panel-header"), /background:var\(--panel\)/);
+  assert.match(rule(".tile-panel-header"), /border-bottom:1px solid var\(--line\)/);
+  assert.match(rule(".tile-panel-header"), /background:var\(--panel\)/);
 });

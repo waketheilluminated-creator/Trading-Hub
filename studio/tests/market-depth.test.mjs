@@ -442,9 +442,9 @@ test("workspace keeps unfilled walls on the K-chart with an aged list and a sepa
   assert.match(workspace, /LargeTradeMarkersPrimitive/);
   assert.match(workspace, /LARGE_ORDER_SR_STORAGE_KEY/);
   assert.match(workspace, /data-large-order-sr/);
-  const marketEffect = workspace.slice(workspace.indexOf("loadLargeOrderWalls(activeVenue"), workspace.indexOf("}, [activeVenue, minNotional, showLargeOrderSr, symbol]"));
+  const marketEffect = workspace.slice(workspace.indexOf("loadLargeOrderWalls(activeVenue"), workspace.indexOf("}, [activeVenue, largeOrdersPanelOpen, minNotional, showLargeOrderSr, symbol]"));
   assert.doesNotMatch(marketEffect, /setConsoleText|setConsoleKind/);
-  const tradeEffect = workspace.slice(workspace.indexOf("loadLargeTrades(activeVenue"), workspace.indexOf("}, [activeVenue, showLargeTrades, symbol]"));
+  const tradeEffect = workspace.slice(workspace.indexOf("loadLargeTrades(activeVenue"), workspace.indexOf("}, [activeVenue, largeOrdersPanelOpen, showLargeTrades, symbol]"));
   assert.doesNotMatch(tradeEffect, /setConsoleText|setConsoleKind/);
 });
 

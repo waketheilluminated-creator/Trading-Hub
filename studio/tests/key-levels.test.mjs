@@ -758,7 +758,7 @@ test("key levels route, toggle, and ladder stay off the chart scale", () => {
   assert.match(workspace, /<KeyLevelsLadder/);
   assert.match(mobile, /Show liquidation clusters|Hide liquidation clusters/);
   assert.doesNotMatch(mobile, /<KeyLevelsLadder/);
-  const effect = workspace.slice(workspace.indexOf("if (!showKeyLevels) return;"), workspace.indexOf("}, [showKeyLevels, symbol]"));
+  const effect = workspace.slice(workspace.indexOf("if (!showKeyLevels && !keyLevelsPanelOpen) return;"), workspace.indexOf("}, [keyLevelsPanelOpen, showKeyLevels, symbol]"));
   assert.ok(effect.length > 0);
   assert.doesNotMatch(effect, /fitContent|setVisibleLogicalRange|priceScale|addSeries|removeSeries/);
   const mobileEffect = mobile.slice(mobile.indexOf("if (!showWalls && !showClusters && !showMaxPain) return;"), mobile.indexOf("}, [showWalls, showClusters, showMaxPain, symbol]"));

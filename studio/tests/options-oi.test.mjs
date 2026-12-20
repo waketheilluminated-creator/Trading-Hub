@@ -449,13 +449,12 @@ test("the route delegates to the server loader and the card stays inside the rig
   assert.match(server, /redirect:\s*"manual"/);
   assert.match(server, /response\.status >= 300 && response\.status < 400/);
 
-  const panelStart = workspace.indexOf('<aside className="right-panel"');
-  const panel = workspace.slice(panelStart, workspace.indexOf("</aside>", panelStart));
-  assert.match(panel, /title="Options expiry"/);
-  assert.match(panel, /storageKey=\{OPTIONS_SECTION_KEY\}/);
-  assert.match(panel, /<OptionsExpiryCard \/>/);
-  assert.equal(workspace.indexOf("<OptionsExpiryCard"), panelStart + panel.indexOf("<OptionsExpiryCard"));
+  assert.match(workspace, /title="Options expiry"/);
+  assert.match(workspace, /storageKey=\{OPTIONS_SECTION_KEY\}/);
+  assert.match(workspace, /<OptionsExpiryCard \/>/);
+  assert.equal(workspace.split("<OptionsExpiryCard").length - 1, 1);
   assert.match(workspace, /const OPTIONS_SECTION_KEY = "th-section-options-expiry-open"/);
+  assert.match(workspace, /case "options":/);
   assert.doesNotMatch(card, /deribit\.com|chartHost|chartRef|createChart|fitChartView/);
   assert.match(card, /\/api\/options-oi\?/);
   assert.match(card, /className="options-icon-button"/);
@@ -465,6 +464,7 @@ test("the route delegates to the server loader and the card stays inside the rig
   assert.ok(button);
   assert.match(button[0], /<RangeIcon /);
   assert.doesNotMatch(button[0], />\s*[A-Za-z]{3,}[^<]*<\/button>/);
+  assert.match(css, /\.tile-panel-body \{[^}]*overflow:auto/);
   assert.match(css, /\.right-panel \{[^}]*overflow:auto/);
   assert.match(css, /\.options-chart-host \{[^}]*height:168px/);
   assert.doesNotMatch(css, /\.options-card[^}]*position:\s*(fixed|absolute)/);

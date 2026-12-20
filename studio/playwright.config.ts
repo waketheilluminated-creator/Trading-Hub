@@ -29,7 +29,21 @@ export default defineConfig({
     isMobile: true,
     launchOptions: { ...(chromePath ? { executablePath: chromePath } : {}), args: ["--no-sandbox"] },
   },
-  projects: [{ name: "iphone-15-pro-touch" }],
+  projects: [
+    { name: "iphone-15-pro-touch", testMatch: /mobile-.*\.spec\.ts/ },
+    {
+      name: "desktop-chrome",
+      testMatch: /desktop-.*\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        browserName: "chromium",
+        defaultBrowserType: "chromium",
+        viewport: { width: 1440, height: 900 },
+        hasTouch: false,
+        isMobile: false,
+      },
+    },
+  ],
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : { command: "npx vinext start --port 3100", url: "http://127.0.0.1:3100/mobile", reuseExistingServer: true, timeout: 180_000 },

@@ -25,11 +25,11 @@ function formatLadderPrice(price: number): string {
 }
 
 /** Compact price ladder. Absolutely positioned by CSS so showing it does not resize the chart. */
-export function KeyLevelsLadder({ rows, asOf }: { rows: KeyLevelLadderRow[]; asOf: string | null }) {
+export function KeyLevelsLadder({ rows, asOf, docked = false }: { rows: KeyLevelLadderRow[]; asOf: string | null; docked?: boolean }) {
   const stamp = asOf && asOf.length >= 16 ? `${asOf.slice(11, 16)}Z` : null;
   return (
     <section
-      className="key-levels"
+      className={`key-levels${docked ? " key-levels-docked" : ""}`}
       aria-label="Key levels"
       data-key-levels={rows.length}
       title="Liquidation intensity is a model estimate from 24h open-interest changes and volume, not an exchange-reported amount. Walls are the largest resting orders within 10% of price."

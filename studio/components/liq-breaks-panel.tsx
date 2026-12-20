@@ -36,8 +36,9 @@ function stamp(value: string): string {
 }
 
 /** Icon button and list. It never touches the chart time scale or price scale. */
-export function LiqBreaksPanel({ symbol, variant = "studio" }: { symbol?: string; variant?: "studio" | "mobile" }) {
-  const [open, setOpen] = useState(false);
+export function LiqBreaksPanel({ symbol, variant = "studio" }: { symbol?: string; variant?: "studio" | "mobile" | "tile" }) {
+  const tiled = variant === "tile";
+  const [open, setOpen] = useState(tiled);
   const [filter, setFilter] = useState("");
   const [rows, setRows] = useState<BreakRow[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -63,7 +64,8 @@ export function LiqBreaksPanel({ symbol, variant = "studio" }: { symbol?: string
   }, [open, filter]);
 
   return (
-    <div className={`liq-breaks-host${variant === "mobile" ? " is-mobile" : ""}`} data-liq-breaks={open ? "open" : "closed"}>
+    <div className={`liq-breaks-host${variant === "mobile" ? " is-mobile" : ""}${tiled ? " is-tile" : ""}`} data-liq-breaks={open || tiled ? "open" : "closed"}>
+      {!tiled && (
       <button
         type="button"
         className={variant === "mobile" ? `m-icon${open ? " is-on" : ""}` : `tool-button${open ? " active" : ""}`}
@@ -78,11 +80,12 @@ export function LiqBreaksPanel({ symbol, variant = "studio" }: { symbol?: string
           <path d="M5 14.5 9 3.5l4 11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {open && (
+      )}
+      {(open || tiled) && (
         <section className="liq-breaks" aria-label="Liquidation break list">
           <header>
             <strong>Liquidation breaks</strong>
-            <button type="button" aria-label="Close liquidation breaks" onClick={() => setOpen(false)}>×</button>
+            {!tiled && <button type="button" aria-label="Close liquidation breaks" onClick={() => setOpen(false)}>×</button>}
           </header>
           <label>
             Symbol
