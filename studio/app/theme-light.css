@@ -871,3 +871,45 @@ html.theme-light .advanced-tabs select {
 html.theme-light .tile-drop-preview {
     background: rgba(32, 141, 77, 0.16)
 }
+html.theme-light .news-search input, html.theme-light .news-symbol-form input, html.theme-light .news-alert-form input, html.theme-light .news-alert-form select {
+    background: #f0f2f4
+}
+html.theme-light .news-chip.active, html.theme-light .news-chip[aria-pressed="true"] {
+    border-color: rgba(32, 141, 77, 0.45);
+    background: rgba(32, 141, 77, 0.08)
+}
+html.theme-light .news-stream {
+    background: #f0f2f5
+}
+html.theme-light .news-row {
+    border-bottom: 1px solid #e6e9ee
+}
+html.theme-light .news-row.alerted {
+    background: rgba(152, 109, 21, 0.08)
+}
+html.theme-light .news-badge-crypto {
+    border-color: rgba(29, 129, 145, 0.35)
+}
+html.theme-light .news-badge-equity {
+    border-color: rgba(152, 109, 21, 0.35)
+}
+html.theme-light .news-alert-badge {
+    color: #f6f5f3
+}
+html.theme-light .news-ticker {
+    background: rgba(32, 141, 77, 0.08)
+}
+html.theme-light .news-ticker.equity {
+    background: rgba(152, 109, 21, 0.08)
+}
+html.theme-light .news-alerts {
+    background: #f0f2f5
+}
+html.theme-light .news-live-live {
+    border-color: rgba(32, 141, 77, 0.45)
+}
+html.theme-light .news-toast {
+    border: 1px solid rgba(152, 109, 21, 0.55);
+    background: #f5f4f0;
+    color: #8d7320
+}

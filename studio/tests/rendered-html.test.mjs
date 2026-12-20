@@ -154,6 +154,8 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /data-icon="ruler"/);
   assert.doesNotMatch(html, /aria-label="Trend line drawing tool"/);
   assert.match(html, /Create alert/);
+  assert.match(html, /href="\/news"/);
+  assert.match(html, />News<\/a>/);
   assert.match(html, /href="\/etf-flows"/);
   assert.match(html, />ETF Flows<\/a>/);
   assert.match(html, /href="\/cvd-oi"/);

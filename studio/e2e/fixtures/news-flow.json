@@ -1,0 +1,52 @@
+{
+  "updatedAt": 1766150000000,
+  "partial": false,
+  "sources": [
+    { "id": "coindesk", "label": "CoinDesk", "market": "crypto", "ok": true, "stale": false, "itemCount": 1, "error": null, "fetchedAt": 1766150000000 },
+    { "id": "decrypt", "label": "Decrypt", "market": "crypto", "ok": true, "stale": false, "itemCount": 1, "error": null, "fetchedAt": 1766150000000 },
+    { "id": "sec-edgar", "label": "SEC EDGAR", "market": "equity", "ok": true, "stale": false, "itemCount": 1, "error": null, "fetchedAt": 1766150000000 },
+    { "id": "yahoo", "label": "Yahoo Finance", "market": "equity", "ok": true, "stale": false, "itemCount": 1, "error": null, "fetchedAt": 1766150000000 }
+  ],
+  "items": [
+    {
+      "id": "coindesk-btc-etf",
+      "title": "Bitcoin ETF inflows hit a record as BTC rallies",
+      "source": "CoinDesk",
+      "sourceId": "coindesk",
+      "publishedAt": 1766145600000,
+      "url": "https://www.coindesk.com/markets/bitcoin-etf",
+      "market": "crypto",
+      "tickers": [{ "symbol": "BTC", "market": "crypto" }]
+    },
+    {
+      "id": "decrypt-eth",
+      "title": "Ethereum staking queue jumps after upgrade",
+      "source": "Decrypt",
+      "sourceId": "decrypt",
+      "publishedAt": 1766142000000,
+      "url": "https://decrypt.co/ethereum-upgrade",
+      "market": "crypto",
+      "tickers": [{ "symbol": "ETH", "market": "crypto" }]
+    },
+    {
+      "id": "sec-nvda",
+      "title": "8-K - NVIDIA CORP (0001045810) (Filer)",
+      "source": "SEC EDGAR",
+      "sourceId": "sec-edgar",
+      "publishedAt": 1766138400000,
+      "url": "https://www.sec.gov/Archives/edgar/data/1045810/nvda-8k.htm",
+      "market": "equity",
+      "tickers": [{ "symbol": "NVDA", "market": "equity" }]
+    },
+    {
+      "id": "yahoo-tsla",
+      "title": "Tesla shares rise after delivery report",
+      "source": "Yahoo Finance",
+      "sourceId": "yahoo",
+      "publishedAt": 1766134800000,
+      "url": "https://finance.yahoo.com/news/tesla-deliveries",
+      "market": "equity",
+      "tickers": [{ "symbol": "TSLA", "market": "equity" }]
+    }
+  ]
+}
