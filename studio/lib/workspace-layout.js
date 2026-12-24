@@ -3,6 +3,8 @@ export const LAYOUT_STORAGE_KEY = "th-workspace-layout-v2";
 export const LAYOUT_STORAGE_KEY_V1 = "th-workspace-layout-v1";
 export const MAX_LAYOUT_DEPTH = 16;
 export const MAX_LAYOUT_NODES = 32;
+export const COLLAPSED_STRIP_HEIGHT = 32;
+export const COLLAPSE_DRAG_THRESHOLD = 72;
 
 export const PANEL_IDS = Object.freeze([
   "chart",
@@ -49,7 +51,12 @@ export function split(dir, ratio, first, second, id = nextId("split")) {
 
 export function cloneTree(node) {
   if (!node || typeof node !== "object") return node;
-  if (node.type === "leaf") return { type: "leaf", id: node.id, panelId: node.panelId };
+  if (node.type === "leaf") {
+    const next = { type: "leaf", id: node.id, panelId: node.panelId };
+    if (node.collapsed === true) next.collapsed = true;
+    if (Number.isFinite(node.restoreRatio)) next.restoreRatio = node.restoreRatio;
+    return next;
+  }
   return {
     type: "split",
     id: node.id,
@@ -58,6 +65,10 @@ export function cloneTree(node) {
     first: cloneTree(node.first),
     second: cloneTree(node.second),
   };
+}
+
+function isCollapsedLeaf(node) {
+  return Boolean(node && node.type === "leaf" && node.collapsed === true);
 }
 
 export function collectPanelIds(node, out = []) {
@@ -118,6 +129,7 @@ function panelMin(panelId) {
 export function subtreeMin(node) {
   if (!node) return { minW: 0, minH: 0 };
   if (node.type === "leaf") {
+    if (node.collapsed === true) return { minW: COLLAPSED_STRIP_HEIGHT, minH: COLLAPSED_STRIP_HEIGHT };
     const meta = panelMin(node.panelId);
     return { minW: meta.minW, minH: meta.minH };
   }
@@ -151,8 +163,10 @@ function walkRects(node, bounds, leaves, splits) {
     leaves.push({ id: node.id, panelId: node.panelId, rect: { ...bounds } });
     return;
   }
-  const ratio = clampRatio(node, node.ratio, bounds);
+  let ratio = clampRatio(node, node.ratio, bounds);
   if (node.dir === "row") {
+    if (isCollapsedLeaf(node.second) && !isCollapsedLeaf(node.first)) ratio = Math.max(0.05, 1 - COLLAPSED_STRIP_HEIGHT / Math.max(bounds.w, 1));
+    else if (isCollapsedLeaf(node.first) && !isCollapsedLeaf(node.second)) ratio = Math.min(0.95, COLLAPSED_STRIP_HEIGHT / Math.max(bounds.w, 1));
     const firstW = bounds.w * ratio;
     const first = { x: bounds.x, y: bounds.y, w: firstW, h: bounds.h };
     const second = { x: bounds.x + firstW, y: bounds.y, w: bounds.w - firstW, h: bounds.h };
@@ -167,6 +181,8 @@ function walkRects(node, bounds, leaves, splits) {
     walkRects(node.second, second, leaves, splits);
     return;
   }
+  if (isCollapsedLeaf(node.second) && !isCollapsedLeaf(node.first)) ratio = Math.max(0.05, 1 - COLLAPSED_STRIP_HEIGHT / Math.max(bounds.h, 1));
+  else if (isCollapsedLeaf(node.first) && !isCollapsedLeaf(node.second)) ratio = Math.min(0.95, COLLAPSED_STRIP_HEIGHT / Math.max(bounds.h, 1));
   const firstH = bounds.h * ratio;
   const first = { x: bounds.x, y: bounds.y, w: bounds.w, h: firstH };
   const second = { x: bounds.x, y: bounds.y + firstH, w: bounds.w, h: bounds.h - firstH };
@@ -292,12 +308,85 @@ function findSplit(node, splitId) {
   return findSplit(node.first, splitId) || findSplit(node.second, splitId);
 }
 
+function markCollapsed(leafNode, restoreRatio) {
+  if (!leafNode || leafNode.type !== "leaf") return;
+  leafNode.collapsed = true;
+  if (Number.isFinite(restoreRatio)) leafNode.restoreRatio = restoreRatio;
+}
+
+function markExpanded(leafNode) {
+  if (!leafNode || leafNode.type !== "leaf") return;
+  delete leafNode.collapsed;
+  delete leafNode.restoreRatio;
+}
+
+function findParentSplit(node, panelId) {
+  if (!node || node.type === "leaf") return null;
+  if (node.first?.type === "leaf" && node.first.panelId === panelId) return node;
+  if (node.second?.type === "leaf" && node.second.panelId === panelId) return node;
+  return findParentSplit(node.first, panelId) || findParentSplit(node.second, panelId);
+}
+
+export function collapsePanel(tree, panelId, bounds) {
+  if (!isPanelId(panelId) || !tree) return tree;
+  const next = cloneTree(tree);
+  const parent = findParentSplit(next, panelId);
+  const leafNode = findLeaf(next, panelId);
+  if (!parent || !leafNode) return tree;
+  if (leafNode.collapsed === true) return next;
+  markCollapsed(leafNode, parent.ratio);
+  const size = parent.dir === "row"
+    ? (layoutRects(next, bounds).splits.find((item) => item.id === parent.id)?.bounds.w ?? bounds.w)
+    : (layoutRects(next, bounds).splits.find((item) => item.id === parent.id)?.bounds.h ?? bounds.h);
+  const stripRatio = COLLAPSED_STRIP_HEIGHT / Math.max(size, 1);
+  parent.ratio = parent.first === leafNode || parent.first?.panelId === panelId
+    ? Math.min(0.95, Math.max(0.02, stripRatio))
+    : Math.min(0.98, Math.max(0.05, 1 - stripRatio));
+  return next;
+}
+
+export function expandPanel(tree, panelId, bounds) {
+  if (!isPanelId(panelId) || !tree) return tree;
+  const next = cloneTree(tree);
+  const parent = findParentSplit(next, panelId);
+  const leafNode = findLeaf(next, panelId);
+  if (!parent || !leafNode || leafNode.collapsed !== true) return tree;
+  const restore = Number.isFinite(leafNode.restoreRatio) ? leafNode.restoreRatio : parent.ratio;
+  markExpanded(leafNode);
+  const splitBounds = layoutRects(next, bounds).splits.find((item) => item.id === parent.id)?.bounds ?? bounds;
+  parent.ratio = clampRatio(parent, restore, splitBounds);
+  return next;
+}
+
+export function togglePanelCollapse(tree, panelId, bounds) {
+  const leafNode = findLeaf(tree, panelId);
+  if (leafNode?.collapsed === true) return expandPanel(tree, panelId, bounds);
+  return collapsePanel(tree, panelId, bounds);
+}
+
 export function resizeSplit(tree, splitId, ratio, bounds) {
   const next = cloneTree(tree);
   const node = findSplit(next, splitId);
   if (!node) return tree;
   const splitBounds = layoutRects(next, bounds).splits.find((item) => item.id === splitId)?.bounds ?? bounds;
-  node.ratio = clampRatio(node, ratio, splitBounds);
+  const size = node.dir === "row" ? splitBounds.w : splitBounds.h;
+  const safeRatio = Number.isFinite(ratio) ? Math.min(0.995, Math.max(0.005, ratio)) : node.ratio;
+  const firstSize = size * safeRatio;
+  const secondSize = size - firstSize;
+
+  if (node.second?.type === "leaf" && secondSize < COLLAPSE_DRAG_THRESHOLD) {
+    if (node.second.collapsed !== true) markCollapsed(node.second, node.second.restoreRatio ?? node.ratio);
+    node.ratio = Math.min(0.98, Math.max(0.05, 1 - COLLAPSED_STRIP_HEIGHT / Math.max(size, 1)));
+    return next;
+  }
+  if (node.first?.type === "leaf" && firstSize < COLLAPSE_DRAG_THRESHOLD) {
+    if (node.first.collapsed !== true) markCollapsed(node.first, node.first.restoreRatio ?? node.ratio);
+    node.ratio = Math.min(0.95, Math.max(0.02, COLLAPSED_STRIP_HEIGHT / Math.max(size, 1)));
+    return next;
+  }
+  if (node.second?.collapsed === true && secondSize >= COLLAPSE_DRAG_THRESHOLD) markExpanded(node.second);
+  if (node.first?.collapsed === true && firstSize >= COLLAPSE_DRAG_THRESHOLD) markExpanded(node.first);
+  node.ratio = clampRatio(node, safeRatio, splitBounds);
   return next;
 }
 
@@ -321,6 +410,8 @@ function validateNode(node, depth, seenPanels, seenIds, counter) {
   seenIds.add(node.id);
   if (node.type === "leaf") {
     if (!isPanelId(node.panelId) || seenPanels.has(node.panelId)) return false;
+    if (node.collapsed != null && typeof node.collapsed !== "boolean") return false;
+    if (node.restoreRatio != null && (!Number.isFinite(node.restoreRatio) || node.restoreRatio <= 0 || node.restoreRatio >= 1)) return false;
     seenPanels.add(node.panelId);
     return true;
   }

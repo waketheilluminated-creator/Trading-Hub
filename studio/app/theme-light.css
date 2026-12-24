@@ -979,6 +979,21 @@ html.theme-light .gex-kline {
 html.theme-light .gex-fallback {
     color: #eb8c00
 }
+html.theme-light .gex-level-legend {
+    background: rgba(243, 245, 247, 0.82)
+}
+html.theme-light .gex-level-legend [data-gex-level="spot"] {
+    color: #181b20
+}
+html.theme-light .gex-level-legend [data-gex-level="cw"] {
+    color: #0ecb81
+}
+html.theme-light .gex-level-legend [data-gex-level="pw"] {
+    color: #9d1022
+}
+html.theme-light .gex-level-legend [data-gex-level="pin"], html.theme-light .gex-level-legend [data-gex-level="flip"] {
+    color: #464d57
+}
 html.theme-light .gex-tooltip {
     color: #393939;
     background: #f3f3f3;

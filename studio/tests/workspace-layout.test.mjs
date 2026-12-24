@@ -7,10 +7,13 @@ import {
   PANEL_IDS,
   addPanel,
   applyPreset,
+  COLLAPSED_STRIP_HEIGHT,
   closePanel,
+  collapsePanel,
   collectPanelIds,
   defaultDeskLayout,
   dockPanel,
+  expandPanel,
   layoutRects,
   listSplitters,
   pureChartLayout,
@@ -138,15 +141,18 @@ test("adding an already-open panel is a no-op; unknown ids are rejected", () => 
 
 test("edge resize moves a split and clamps to panel minimums", () => {
   const tree = row("s1", 0.7, leaf("chart"), leaf("advanced"));
-  const grown = resizeSplit(tree, "s1", 0.85, BOUNDS);
+  const grown = resizeSplit(tree, "s1", 0.78, BOUNDS);
   assert.ok(grown.ratio > 0.7);
-  const tooFar = resizeSplit(tree, "s1", 0.99, BOUNDS);
-  const { leaves } = layoutRects(tooFar, BOUNDS);
+  const nearMin = resizeSplit(tree, "s1", 0.8, BOUNDS);
+  const { leaves } = layoutRects(nearMin, BOUNDS);
   const advanced = leaves.find((item) => item.panelId === "advanced").rect;
   assert.ok(advanced.w >= 180, `advanced stayed usable, got ${advanced.w}`);
-  const tooSmall = resizeSplit(tree, "s1", 0.01, BOUNDS);
-  const chart = layoutRects(tooSmall, BOUNDS).leaves.find((item) => item.panelId === "chart").rect;
-  assert.ok(chart.w >= 280, `chart stayed usable, got ${chart.w}`);
+  const collapsed = resizeSplit(tree, "s1", 0.99, BOUNDS);
+  const collapsedAdvanced = layoutRects(collapsed, BOUNDS).leaves.find((item) => item.panelId === "advanced").rect;
+  assert.ok(collapsedAdvanced.w <= 36, `advanced collapsed, got ${collapsedAdvanced.w}`);
+  const chartCollapsed = resizeSplit(tree, "s1", 0.01, BOUNDS);
+  const chart = layoutRects(chartCollapsed, BOUNDS).leaves.find((item) => item.panelId === "chart").rect;
+  assert.ok(chart.w <= 36, `chart collapsed, got ${chart.w}`);
 });
 
 test("corner resize changes width and height together and keeps neighbors flush", () => {
@@ -243,6 +249,58 @@ test("layout persistence round-trips and fails closed on corrupt or unknown data
   assert.deepEqual(collectPanelIds(readWorkspaceLayout(throwing).tree), collectPanelIds(defaultDeskLayout()));
   assert.doesNotThrow(() => writeWorkspaceLayout(throwing, custom));
   assert.deepEqual(collectPanelIds(readWorkspaceLayout(null).tree), collectPanelIds(defaultDeskLayout()));
+});
+
+test("collapsing pine snaps it to a title strip and gives the freed height to the chart", () => {
+  const tree = collapsePanel(defaultDeskLayout(), "pine", BOUNDS);
+  const { leaves } = layoutRects(tree, BOUNDS);
+  assertNoGapsOrOverlaps(leaves.map((item) => item.rect), BOUNDS);
+  const chart = leaves.find((item) => item.panelId === "chart").rect;
+  const pine = leaves.find((item) => item.panelId === "pine").rect;
+  assert.ok(pine.h <= 36, `pine collapsed to ${pine.h}`);
+  assert.equal(pine.h, COLLAPSED_STRIP_HEIGHT);
+  assert.ok(chart.h > BOUNDS.h * 0.85, `chart reclaimed height, got ${chart.h}`);
+  assert.ok(Math.abs(chart.y + chart.h - pine.y) < 1);
+});
+
+test("expanding a collapsed panel restores its previous height", () => {
+  const before = layoutRects(defaultDeskLayout(), BOUNDS).leaves.find((item) => item.panelId === "pine").rect.h;
+  const collapsed = collapsePanel(defaultDeskLayout(), "pine", BOUNDS);
+  const restored = expandPanel(collapsed, "pine", BOUNDS);
+  const pine = layoutRects(restored, BOUNDS).leaves.find((item) => item.panelId === "pine").rect;
+  assert.ok(Math.abs(pine.h - before) < 2, `restored ${pine.h} vs ${before}`);
+});
+
+test("dragging a column split below the collapse threshold snaps the shrinking panel shut", () => {
+  const tree = defaultDeskLayout();
+  const shut = resizeSplit(tree, "split-main", 0.98, BOUNDS);
+  const pine = layoutRects(shut, BOUNDS).leaves.find((item) => item.panelId === "pine").rect;
+  assert.ok(pine.h <= 36, `drag collapse left pine at ${pine.h}`);
+  const reopened = resizeSplit(shut, "split-main", 0.7, BOUNDS);
+  const pineOpen = layoutRects(reopened, BOUNDS).leaves.find((item) => item.panelId === "pine").rect;
+  assert.ok(pineOpen.h > 120, `drag reopen restored pine to ${pineOpen.h}`);
+});
+
+test("collapsed panels persist and unknown collapse flags fail closed", () => {
+  const storage = memoryStorage();
+  const collapsed = collapsePanel(defaultDeskLayout(), "pine", BOUNDS);
+  writeWorkspaceLayout(storage, collapsed);
+  const restored = readWorkspaceLayout(storage).tree;
+  const pine = layoutRects(restored, BOUNDS).leaves.find((item) => item.panelId === "pine").rect;
+  assert.ok(pine.h <= 36);
+
+  const forged = memoryStorage({
+    [LAYOUT_STORAGE_KEY]: JSON.stringify({
+      version: LAYOUT_VERSION,
+      tree: {
+        type: "leaf",
+        id: "leaf-chart",
+        panelId: "chart",
+        collapsed: "yes",
+      },
+    }),
+  });
+  assert.deepEqual(collectPanelIds(readWorkspaceLayout(forged).tree), collectPanelIds(defaultDeskLayout()));
 });
 
 test("forged ratios and cyclic-looking payloads fall back instead of throwing", () => {

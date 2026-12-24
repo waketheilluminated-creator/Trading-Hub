@@ -110,6 +110,57 @@ test.describe("obsidian hairline desktop chrome", () => {
     await page.screenshot({ path: path.join(ARTIFACTS, "obsidian-spx-gex-1280x800.png"), fullPage: true });
   });
 
+  test("GEX v2 chrome drops Snapshots, pins key levels top-right, and collapses Pine Console", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.locator("[data-settings-button='true']").click();
+    await page.getByLabel("GEX (Gamma Exposure)").check();
+    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+    await page.locator(".toolbar-symbol-button").click();
+    await page.getByRole("radio", { name: "Indices" }).click();
+    await page.getByRole("option", { name: /SPX/ }).click();
+
+    const panel = page.locator("[data-main-gex-panel='true']");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Snapshots" })).toHaveCount(0);
+    await expect(panel.locator("[data-gex-snapshots='true']")).toHaveCount(0);
+    const tabs = panel.locator(".gex-rail-tabs");
+    const tabsBox = await tabs.boundingBox();
+    const panelBox = await panel.boundingBox();
+    expect(tabsBox && panelBox).toBeTruthy();
+    expect(tabsBox!.x + tabsBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width + 1);
+    await expect(panel.locator("[data-gex-level-legend='true']")).toBeVisible();
+
+    const chartBefore = await page.locator('[data-panel-id="chart"]').boundingBox();
+    const pineBefore = await page.locator('[data-panel-id="pine"]').boundingBox();
+    expect(chartBefore && pineBefore).toBeTruthy();
+    await page.locator('[data-panel-id="pine"] [data-collapse-panel="pine"]').click();
+    const pineCollapsed = await page.locator('[data-panel-id="pine"]').boundingBox();
+    const chartAfter = await page.locator('[data-panel-id="chart"]').boundingBox();
+    expect(pineCollapsed && chartAfter).toBeTruthy();
+    expect(pineCollapsed!.height).toBeLessThanOrEqual(36);
+    expect(chartAfter!.height).toBeGreaterThan(chartBefore!.height + 40);
+    await expect(page.locator('[data-panel-id="pine"]')).toContainText("Pine Console");
+
+    await page.screenshot({ path: path.join(ARTIFACTS, "obsidian-spx-gex-v2-1440x900.png"), fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.locator('[data-panel-id="pine"]')).toBeVisible();
+    const pineAt1280 = await page.locator('[data-panel-id="pine"]').boundingBox();
+    expect(pineAt1280!.height).toBeLessThanOrEqual(36);
+    await page.screenshot({ path: path.join(ARTIFACTS, "obsidian-spx-gex-v2-1280x800.png"), fullPage: true });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const splitter = page.locator('[data-testid="tile-splitter"][data-split-id="split-main"]');
+    const splitBox = await splitter.boundingBox();
+    expect(splitBox).toBeTruthy();
+    await page.mouse.move(splitBox!.x + splitBox!.width / 2, splitBox!.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(splitBox!.x + splitBox!.width / 2, splitBox!.y - 180, { steps: 12 });
+    await page.mouse.up();
+    const pineReopened = await page.locator('[data-panel-id="pine"]').boundingBox();
+    expect(pineReopened!.height).toBeGreaterThan(80);
+  });
+
   test("BTC workspace stays clean without the GEX add-on", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");

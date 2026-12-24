@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { GexBucket, GexStrikeRow } from "@/lib/gex/calc.ts";
-import { formatAxisGex, netRegimeLabel, niceAxisTicks, placeCurveVlineLabels, stackLevelLabels } from "@/lib/gex/chart-layout.ts";
+import { formatAxisGex, netRegimeLabel, niceAxisTicks, placeCurveVlineLabels } from "@/lib/gex/chart-layout.ts";
 import { formatGexUsd, formatIv, formatOi, formatStrike } from "@/lib/gex/format.ts";
 import type { PriceToY } from "./gex-candles";
 
@@ -36,23 +36,6 @@ export function GexNetPill({ bucket }: { bucket: GexBucket | null }) {
       {netRegimeLabel(bucket.netGex)}
     </span>
   );
-}
-
-function drawPill(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  label: string,
-  color: string,
-  maxRight: number,
-) {
-  ctx.font = "11px ui-monospace, SF Mono, Menlo, Consolas, monospace";
-  const textW = ctx.measureText(label).width + 8;
-  const left = Math.max(4, Math.min(x, maxRight - textW));
-  ctx.fillStyle = COLORS.bg;
-  ctx.fillRect(left, y - 8, textW, 16);
-  ctx.fillStyle = color;
-  ctx.fillText(label, left + 4, y + 4);
 }
 
 export function GexLadder({
@@ -94,7 +77,7 @@ export function GexLadder({
       ctx.fillStyle = COLORS.bg;
       ctx.fillRect(0, 0, width, height);
 
-      const pad = { top: 10, right: 124, bottom: 24, left: 46 };
+      const pad = { top: 10, right: 16, bottom: 24, left: 46 };
       const plotW = width - pad.left - pad.right;
       const plotH = height - pad.top - pad.bottom;
       const midX = pad.left + plotW / 2;
@@ -225,20 +208,10 @@ export function GexLadder({
         ctx.restore();
       }
 
-      const stacked = stackLevelLabels(
-        rawLevels.map((level) => ({ id: level.id, y: level.y, label: level.label })),
-        { minGap: 16, minY: 10, maxY: height - 28 },
-      );
-      for (const item of stacked) {
-        const level = rawLevels.find((entry) => entry.id === item.id);
-        if (!level) continue;
-        drawPill(ctx, pad.left + plotW + 6, item.y, item.label, level.color, width - 6);
-      }
-
       wrap.dataset.gexAxisX = "true";
       wrap.dataset.gexAxisY = "true";
       wrap.dataset.gexLevels = rawLevels.map((level) => level.id).join(",");
-      wrap.dataset.gexLevelLabels = stacked.map((item) => item.label).join("|");
+      wrap.dataset.gexLevelLabels = rawLevels.map((level) => level.label).join("|");
     };
     draw();
     const observer = new ResizeObserver(draw);
@@ -282,6 +255,13 @@ export function GexLadder({
           onHoverStrike(null);
         }}
       />
+      <div className="gex-level-legend" data-gex-level-legend="true">
+        <span data-gex-level="spot">Spot {bucket.spot.toFixed(2)}</span>
+        <span data-gex-level="cw">CW {formatStrike(bucket.callWall)}</span>
+        <span data-gex-level="pw">PW {formatStrike(bucket.putWall)}</span>
+        <span data-gex-level="pin">Pin {formatStrike(bucket.pinStrike)}</span>
+        <span data-gex-level="flip">Flip {bucket.gammaFlip != null ? bucket.gammaFlip.toFixed(2) : "—"}</span>
+      </div>
       {hover ? (
         <div className="gex-tooltip" style={{ left: Math.min(hover.x + 12, 180), top: Math.max(8, hover.y - 12) }}>
           <strong>Strike {formatStrike(hover.row.strike)}</strong>
