@@ -12,7 +12,7 @@ html.theme-light .studio-shell {
     background: radial-gradient(circle at 76% -20%, rgba(52, 111, 103, 0.16), transparent 36%), var(--bg)
 }
 html.theme-light .topbar {
-    border: 2px solid #414d5c;
+    border: 1px solid #414d5c;
     background: rgba(241, 243, 245, 0.96)
 }
 html.theme-light .brand-mark {
@@ -33,9 +33,7 @@ html.theme-light .primary-button {
     color: #f3f7f5
 }
 html.theme-light .ai-button {
-    color: #2709a5;
-    border-color: #c4c1d4;
-    background: linear-gradient(135deg, rgba(85, 58, 177, 0.19), rgba(63, 120, 139, 0.09))
+    color: #2709a5
 }
 html.theme-light .ai-button span {
     color: #3509a5
@@ -49,7 +47,7 @@ html.theme-light .ai-button:hover {
     background: rgba(85, 58, 177, 0.24)
 }
 html.theme-light .left-rail {
-    border: 2px solid #414d5c;
+    border: 1px solid #414d5c;
     background: #f1f3f5
 }
 html.theme-light .drawing-library, html.theme-light .rail-menu {
@@ -83,7 +81,7 @@ html.theme-light .tool-button:focus-visible {
     outline: 2px solid rgba(32, 141, 77, 0.85)
 }
 html.theme-light .chart-toolbar {
-    border: 2px solid #414d5c;
+    border: 1px solid #414d5c;
     background: rgba(240, 242, 245, 0.88)
 }
 html.theme-light .live-dot {
@@ -841,10 +839,10 @@ html.theme-light .layout-menu-popover {
     box-shadow: 0 16px 36px rgba(15, 23, 42, 0.122)
 }
 html.theme-light .tile-panel {
-    border: 2px solid #384351
+    border: 1px solid #384351
 }
 html.theme-light .tile-panel-header {
-    border-bottom: 2px solid #384351
+    border-bottom: 1px solid #384351
 }
 html.theme-light .chart-gex-split .gex-rail {
     background: #fbfbfb;
@@ -863,7 +861,7 @@ html.theme-light .tile-corner:hover, html.theme-light .tile-corner:focus-visible
     border-color: #09a54b
 }
 html.theme-light .advanced-tabs {
-    border-bottom: 2px solid #384351
+    border-bottom: 1px solid #384351
 }
 html.theme-light .advanced-tabs button.active, html.theme-light .advanced-tabs button[aria-selected="true"] {
     border-color: #384351
@@ -1117,6 +1115,9 @@ html.theme-light .gex-net-pill.is-pos {
 html.theme-light .gex-net-pill.is-neg {
     color: #dc0e1f;
     background: rgba(220, 14, 31, 0.15)
+}
+html.theme-light .gex-attach-controls .gex-snap-select {
+    color: #515151
 }
 html.theme-light .gex-layout {
     background: #fbfbfb

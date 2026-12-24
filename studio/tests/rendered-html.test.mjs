@@ -60,8 +60,10 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /Order Flow/);
   assert.match(html, /Perp CVD/);
   assert.match(html, /Spot CVD/);
-  assert.match(html, /Toggle CVD pane/);
-  assert.match(html, /Toggle open interest pane/);
+  assert.match(html, /CVD/);
+  assert.match(html, /Open interest/);
+  assert.doesNotMatch(html, /Toggle CVD pane/);
+  assert.doesNotMatch(html, /Toggle open interest pane/);
   assert.match(html, /data-cvd-pane="off"/);
   assert.match(html, /data-oi-pane="off"/);
   assert.match(html, /data-large-order-sr="off"/);
@@ -81,7 +83,7 @@ test("server-renders the Trading Hub trading workspace", async () => {
   const orderflow = /data-rail-group="orderflow"[\s\S]*?data-rail-group="liquidation"/.exec(html)?.[0] ?? "";
   assert.match(orderflow, /data-rail-tool="large-orders"[^>]*title="大额挂单（盘口墙）：/);
   assert.match(orderflow, /data-rail-tool="large-trades"[^>]*title="大额成交：/);
-  assert.match(html, /data-rail-group="liquidation"[\s\S]*?<div class="rail-pair">[\s\S]*?data-rail-tool="liq-heatmap"[\s\S]*?data-rail-tool="liq-refresh"[^>]*title="刷新清算：/);
+  assert.match(html, /data-rail-group="liquidation"[\s\S]*?<div class="overlay-toggle-pair">[\s\S]*?data-rail-tool="liq-heatmap"[\s\S]*?data-rail-tool="liq-refresh"[^>]*title="刷新清算：/);
   assert.ok(html.indexOf('aria-label="Show unfilled large orders"') < html.indexOf('aria-label="Show executed large trades"'));
   assert.ok(html.indexOf('aria-label="Show executed large trades"') < html.indexOf('aria-label="Show liquidation heatmap"'));
   assert.ok(html.indexOf('aria-label="Show liquidation heatmap"') < html.indexOf('aria-label="Chart drawing tools"'));
@@ -106,7 +108,10 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /data-panel-id="advanced"/);
   assert.match(html, /data-panel-id="alerts"/);
   assert.doesNotMatch(html, /data-panel-id="derivatives"/);
-  assert.match(buttonOpeningTag(html, "Layout"), /aria-haspopup="menu"/);
+  assert.match(html, /aria-label="Settings and layout"/);
+  assert.doesNotMatch(html, /class="market-switcher"/);
+  assert.doesNotMatch(html, /href="\/gex"/);
+  assert.doesNotMatch(html, /aria-label="Layout"/);
   assert.match(html, /data-advanced-tab="derivatives"/);
   assert.match(html, /data-advanced-tab="options"/);
   assert.match(html, /data-advanced-tab="order-flow"/);
@@ -114,7 +119,7 @@ test("server-renders the Trading Hub trading workspace", async () => {
   assert.match(html, /Derivatives pulse|Open interest/);
   // TH-UI-07: theme toggle next to the layout control + pre-paint bootstrap in <head>.
   assert.match(buttonOpeningTag(html, "Switch to light theme"), /aria-pressed="false"/);
-  assert.ok(html.indexOf('aria-label="Switch to light theme"') < html.indexOf('aria-label="Layout"'));
+  assert.ok(html.indexOf('aria-label="Switch to light theme"') < html.indexOf('aria-label="Settings and layout"'));
   const bootstrap = html.indexOf('id="th-theme-bootstrap"');
   assert.ok(bootstrap !== -1 && bootstrap < html.indexOf("<body"), "theme bootstrap runs in <head> before body paint");
   assert.match(html, /localStorage\.getItem\("th-theme"\)/);

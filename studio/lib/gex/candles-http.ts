@@ -1,10 +1,11 @@
 /**
  * Trust boundary for GET /api/gex/candles.
- * Allow: GET with a 1–6 letter symbol and interval 5m|15m|1h|1D.
+ * Allow: GET with a 1–6 letter symbol and interval 1m|5m|15m|1h|4H|1D.
  * Deny: other methods, invalid symbols/intervals, and forged url/host/feed params.
  * Denied calls do not fetch. Upstream is only query1.finance.yahoo.com chart JSON.
  */
 import {
+  aggregateHourlyToFourHour,
   isAllowedYahooChartUrl,
   parseGexCandleQuery,
   parseYahooChart,
@@ -81,7 +82,8 @@ export async function candlesApiResponse(request: Request, deps: CandleHttpDeps 
     });
     const finalUrl = response.url || url;
     if (!isAllowedYahooChartUrl(finalUrl) || !response.ok) throw new Error("upstream");
-    const candles = parseYahooChart(JSON.parse(await response.text()) as unknown);
+    const parsed = parseYahooChart(JSON.parse(await response.text()) as unknown);
+    const candles = query.interval === "4H" ? aggregateHourlyToFourHour(parsed) : parsed;
     const payload = { ...empty, candles, unavailable: candles.length === 0 };
     cache.set(key, { at, payload });
     return Response.json(payload, { status: 200, headers: { "Cache-Control": "public, max-age=30, s-maxage=60" } });

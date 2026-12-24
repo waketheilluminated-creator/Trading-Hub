@@ -271,8 +271,10 @@ test("workspace asks analyze to attach backend packs instead of posting client c
   assert.match(workspace, /BaselineSeries/);
   assert.match(workspace, /addSeries\(BaselineSeries/);
   assert.match(workspace, /loadOpenInterestSeries/);
-  assert.match(workspace, /Toggle CVD pane/);
-  assert.match(workspace, /Toggle open interest pane/);
+  assert.match(workspace, /data-cvd-metric="perp"/);
+  assert.match(workspace, /data-oi-metric="true"/);
+  assert.doesNotMatch(workspace, /Toggle CVD pane/);
+  assert.doesNotMatch(workspace, /Toggle open interest pane/);
   assert.match(workspace, /sanitizeMarketCopy/);
   assert.match(workspace, /cvd_perp/);
   assert.match(readFileSync(fileURLToPath(new URL("../lib/market-pulse.ts", import.meta.url)), "utf8"), /\/api\/cvd/);

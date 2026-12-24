@@ -136,6 +136,32 @@ export function GexAttachedPanel({
                 ))}
               </div>
             </div>
+            <div className="gex-attach-controls gex-attach-snap-row">
+              <label className="gex-snap-select">
+                <span>Snapshots</span>
+                <select
+                  aria-label="Snapshots"
+                  data-gex-snapshots="true"
+                  value={replay ? String(replay.id) : "live"}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === "live") {
+                      setReplay(null);
+                      return;
+                    }
+                    void fetch(`/api/gex/snapshots?id=${value}`).then((response) => response.json() as Promise<{ snapshot?: SnapshotDetail }>).then((body) => {
+                      if (body.snapshot?.payload) setReplay(body.snapshot);
+                    });
+                  }}
+                >
+                  <option value="live">Live (15m delayed)</option>
+                  {snapshots.map((row) => (
+                    <option key={row.id} value={row.id}>{formatEtStamp(row.captured_at)} · {row.slot}</option>
+                  ))}
+                </select>
+              </label>
+              <GexNetPill bucket={bucket} />
+            </div>
             {replay ? (
               <div className="gex-replay-banner" data-gex-replay="true">
                 Viewing snapshot · {formatEtDateTime(replay.captured_at)}
@@ -160,7 +186,6 @@ export function GexAttachedPanel({
                   <button type="button" className={ladderMode === "split" ? "is-active" : ""} onClick={() => setLadderMode("split")}>Call/Put Split</button>
                 </div>
               ) : null}
-              <GexNetPill bucket={bucket} />
             </div>
             {error ? <p className="gex-error" role="alert">{error}</p> : null}
             {tab === "ladder" && bucket ? (

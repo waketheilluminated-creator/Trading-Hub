@@ -30,10 +30,19 @@ export type SymbolSearchMarket = {
   symbol: string;
   base: string;
   quote: string;
-  venue: MarketVenue;
+  venue: MarketVenue | "yahoo";
   kind?: string;
   underlying?: string;
+  name?: string;
 };
+
+function searchMarketKey(market: SymbolSearchMarket): string {
+  return market.venue === "yahoo" ? `YAHOO:${market.symbol}` : formatMarketId(market.venue, market.symbol);
+}
+
+function isUsSearchMarket(market: SymbolSearchMarket): boolean {
+  return market.venue === "yahoo" || market.kind === "us-equity" || market.kind === "us-etf" || market.kind === "us-index";
+}
 
 type SymbolSearchDialogProps = {
   open: boolean;
@@ -141,7 +150,11 @@ export function SymbolSearchDialog({
   );
   const visibleRecent = useMemo(() => {
     if (symbolQuery || !assetTypeHasLiveCatalog(assetType) || kind === "spot" || exchangeType === "dex") return [];
-    return recentMarkets.filter((market) => resolvedSource === "all" || market.venue === resolvedSource);
+    return recentMarkets.filter((market) => {
+      if (assetType === "stocks" || assetType === "funds" || assetType === "indices") return isUsSearchMarket(market);
+      if (assetType === "crypto") return !isUsSearchMarket(market) && (resolvedSource === "all" || market.venue === resolvedSource);
+      return resolvedSource === "all" || market.venue === resolvedSource || isUsSearchMarket(market);
+    });
   }, [assetType, exchangeType, kind, recentMarkets, resolvedSource, symbolQuery]);
   const emptyCopy = symbolSearchEmptyCopy({ type: assetType, kind, exchangeType, query: symbolQuery, source: resolvedSource });
   const sourcesEmpty = sourcesEmptyCopy(assetType);
@@ -279,19 +292,19 @@ export function SymbolSearchDialog({
             <FilterSelect label="All types" value={kind} valueLabel={kindTriggerLabel(kind)} options={SYMBOL_KINDS} open={openMenu === "kind"} onToggle={() => setOpenMenu((current) => current === "kind" ? null : "kind")} onChange={(id) => { if (!isSymbolKindFilter(id)) return; setKind(id); setActiveSymbolIndex(0); setOpenMenu(null); }} />
             <FilterSelect label="All exchange types" value={exchangeType} valueLabel={exchangeTypeTriggerLabel(exchangeType)} options={EXCHANGE_TYPES} open={openMenu === "exchangeType"} onToggle={() => setOpenMenu((current) => current === "exchangeType" ? null : "exchangeType")} onChange={(id) => { if (!isExchangeTypeFilter(id)) return; setExchangeType(id); setActiveSymbolIndex(0); setOpenMenu(null); }} />
           </div>
-          {visibleRecent.length > 0 && <div className="recent-symbols"><span>Recent</span><div>{visibleRecent.map((market) => <button key={formatMarketId(market.venue, market.symbol)} type="button" onClick={() => onSelectMarket(market)}>{market.base}<small>/{market.quote} · {venueLabel(market.venue)}</small></button>)}</div></div>}
+          {visibleRecent.length > 0 && <div className="recent-symbols"><span>Recent</span><div>{visibleRecent.map((market) => <button key={searchMarketKey(market)} type="button" onClick={() => onSelectMarket(market)}>{market.base}<small>{isUsSearchMarket(market) ? " · US" : `/${market.quote} · ${venueLabel(market.venue as MarketVenue)}`}</small></button>)}</div></div>}
           <div className="symbol-results-head"><span>Symbol</span><span>{symbolResults.length} markets</span></div>
           <div className="symbol-results" role="listbox" aria-label="Symbols under the selected source">
-            {symbolResults.map((market, index) => <button key={formatMarketId(market.venue, market.symbol)} type="button" role="option" aria-selected={index === activeSymbolIndex} className={`symbol-result ${index === activeSymbolIndex ? "active" : ""}`} onMouseEnter={() => setActiveSymbolIndex(index)} onClick={() => onSelectMarket(market)}>
+            {symbolResults.map((market, index) => <button key={searchMarketKey(market)} type="button" role="option" aria-selected={index === activeSymbolIndex} className={`symbol-result ${index === activeSymbolIndex ? "active" : ""}`} onMouseEnter={() => setActiveSymbolIndex(index)} onClick={() => onSelectMarket(market)}>
               <span className={`symbol-avatar venue-${market.venue}`}>{market.symbol === "BTCUSDT" ? "₿" : market.base.slice(0, 2)}</span>
               <span className="symbol-result-copy">
                 <strong>{market.symbol}</strong>
-                <small>{market.base} / TetherUS Perpetual</small>
-                <em>swap crypto</em>
+                <small>{isUsSearchMarket(market) ? (market.name || `${market.base} · US cash`) : `${market.base} / TetherUS Perpetual`}</small>
+                <em>{isUsSearchMarket(market) ? (market.kind === "us-etf" ? "etf" : market.kind === "us-index" ? "index" : "stock") : "swap crypto"}</em>
               </span>
               <span className={`symbol-source venue-${market.venue}`}>
-                <span>{venueLabel(market.venue)}</span>
-                <SourceLogo venue={market.venue} size="sm" />
+                <span>{isUsSearchMarket(market) ? "Yahoo" : venueLabel(market.venue as MarketVenue)}</span>
+                {isUsSearchMarket(market) ? <span className="source-logo venue-yahoo size-sm" aria-hidden="true">YF</span> : <SourceLogo venue={market.venue as MarketVenue} size="sm" />}
               </span>
             </button>)}
             {symbolResults.length === 0 && <div className="symbol-empty"><strong>{emptyCopy.title}</strong><span>{emptyCopy.detail}</span></div>}

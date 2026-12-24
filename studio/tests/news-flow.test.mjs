@@ -203,13 +203,14 @@ test("matches keyword and ticker alert rules and ignores disabled rules", () => 
   assert.deepEqual(matchNewsAlerts(item({ title: "Solana outage", tickers: [{ symbol: "SOL", market: "crypto" }] }), rules), []);
 });
 
-test("maps crypto tickers to chart symbols and ignores unsupported equity params", () => {
+test("maps crypto tickers to chart symbols and accepts US cash tickers on the shared chart", () => {
   assert.equal(cryptoTickerToChartSymbol("BTC"), "BTCUSDT");
   assert.equal(cryptoTickerToChartSymbol("eth"), "ETHUSDT");
   assert.equal(cryptoTickerToChartSymbol("NVDA"), null);
   assert.equal(parseWorkspaceSymbolParam("BTCUSDT"), "BTCUSDT");
   assert.equal(parseWorkspaceSymbolParam("SOL"), "SOLUSDT");
-  assert.equal(parseWorkspaceSymbolParam("NVDA"), null);
+  assert.equal(parseWorkspaceSymbolParam("NVDA"), "NVDA");
+  assert.equal(parseWorkspaceSymbolParam("SPX"), "SPX");
   assert.equal(parseWorkspaceSymbolParam("javascript:alert(1)"), null);
 });
 

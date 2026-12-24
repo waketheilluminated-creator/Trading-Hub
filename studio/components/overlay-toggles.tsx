@@ -83,7 +83,7 @@ export function OverlayToggles({
 
   return (
     <div className="overlay-toggles" aria-label="Chart overlays">
-      <div className="rail-group" role="group" aria-label="订单流" data-rail-group="orderflow">
+      <div className="overlay-toggle-row" role="group" aria-label="订单流" data-rail-group="orderflow">
         <button
           type="button"
           className={`tool-button ${unfilledLargeOrdersVisible ? "active" : ""}`}
@@ -107,8 +107,8 @@ export function OverlayToggles({
           <LargeTradesIcon />
         </button>
       </div>
-      <div className="rail-group" role="group" aria-label="清算" data-rail-group="liquidation">
-        <div className="rail-pair">
+      <div className="overlay-toggle-row" role="group" aria-label="清算" data-rail-group="liquidation">
+        <div className="overlay-toggle-pair">
           <button
             type="button"
             className={`tool-button ${liqHeatmapVisible ? "active" : ""}`}
@@ -136,7 +136,7 @@ export function OverlayToggles({
           </button>}
         </div>
       </div>
-      <div className="rail-group" role="group" aria-label="Key levels" data-rail-group="key-levels">
+      <div className="overlay-toggle-row" role="group" aria-label="Key levels" data-rail-group="key-levels">
         <button
           type="button"
           className={`tool-button ${keyLevelsVisible ? "active" : ""}`}

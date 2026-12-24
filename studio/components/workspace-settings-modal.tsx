@@ -5,12 +5,6 @@ import { useEffect, useRef } from "react";
 import { PANEL_IDS, PANEL_META, collectPanelIds } from "@/lib/workspace-layout.js";
 import type { UserFeatures } from "@/lib/user-features.ts";
 
-const FEATURE_LABELS: Record<string, string> = {
-  advanced: "Advanced Panel (Derivatives / Options / Order Flow)",
-  alerts: "Alerts Panel",
-  pine: "Pine Console Terminal",
-};
-
 export function WorkspaceSettingsModal({
   open,
   tree,
@@ -18,6 +12,8 @@ export function WorkspaceSettingsModal({
   onClose,
   onTogglePanel,
   onFeatures,
+  onPreset,
+  onReset,
 }: {
   open: boolean;
   tree: unknown;
@@ -25,6 +21,8 @@ export function WorkspaceSettingsModal({
   onClose: () => void;
   onTogglePanel: (panelId: string) => void;
   onFeatures: (next: UserFeatures) => void;
+  onPreset: (name: "default-desk" | "pure-chart") => void;
+  onReset: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const openIds = new Set(collectPanelIds(tree));
@@ -47,12 +45,12 @@ export function WorkspaceSettingsModal({
         className="ws-settings-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Personal Settings"
+        aria-label="Settings and layout"
         data-settings-modal="true"
         ref={rootRef}
       >
         <header>
-          <h2>Personal Settings</h2>
+          <h2>Settings & Layout</h2>
           <button type="button" aria-label="Close settings" onClick={onClose}>×</button>
         </header>
         <p className="ws-settings-kicker">Features</p>
@@ -67,18 +65,6 @@ export function WorkspaceSettingsModal({
               <span>GEX (Gamma Exposure)</span>
             </label>
           </li>
-          {PANEL_IDS.filter((id) => id === "advanced" || id === "alerts" || id === "pine").map((id) => (
-            <li key={id}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={openIds.has(id)}
-                  onChange={() => onTogglePanel(id)}
-                />
-                <span>{FEATURE_LABELS[id] ?? PANEL_META[id as keyof typeof PANEL_META].title}</span>
-              </label>
-            </li>
-          ))}
           <li>
             <label>
               <input
@@ -90,6 +76,28 @@ export function WorkspaceSettingsModal({
             </label>
           </li>
         </ul>
+        <p className="ws-settings-kicker">Panels</p>
+        <ul className="ws-settings-features">
+          {PANEL_IDS.filter((id) => id !== "ai").map((id) => (
+            <li key={id}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={openIds.has(id)}
+                  onChange={() => onTogglePanel(id)}
+                  data-panel-toggle={id}
+                />
+                <span>{PANEL_META[id as keyof typeof PANEL_META].title}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <p className="ws-settings-kicker">Layout</p>
+        <div className="ws-settings-presets">
+          <button type="button" data-layout-preset="default-desk" onClick={() => { onPreset("default-desk"); onClose(); }}>Default Desk</button>
+          <button type="button" data-layout-preset="pure-chart" onClick={() => { onPreset("pure-chart"); onClose(); }}>Pure Chart</button>
+          <button type="button" data-layout-reset="true" onClick={() => { onReset(); onClose(); }}>Reset Layout</button>
+        </div>
         <p className="ws-settings-foot">
           <Link prefetch={false} href="/settings">Alert email settings</Link>
         </p>

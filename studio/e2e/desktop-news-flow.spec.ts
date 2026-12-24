@@ -124,6 +124,6 @@ test.describe("desktop news flow", () => {
     await page.getByRole("complementary", { name: "Story detail" }).getByRole("link", { name: "BTC", exact: true }).click();
     await expect(page).toHaveURL(/\/\?symbol=BTCUSDT/);
     await expect(page.locator('[data-panel-id="chart"]')).toBeVisible();
-    await expect(page.locator(".market-switcher").getByText("BTC / USDT")).toBeVisible();
+    await expect(page.locator(".toolbar-symbol-button").getByText("BTC / USDT")).toBeVisible();
   });
 });

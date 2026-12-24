@@ -190,6 +190,56 @@ function emptyStrike(strike: number): GexStrikeRow {
   return { strike, netGex: 0, callGex: 0, putGex: 0, callOi: 0, putOi: 0, callVol: 0, putVol: 0, avgIv: 0 };
 }
 
+function strikesNearSpot(strikes: GexStrikeRow[], spot: number, pct: number): GexStrikeRow[] {
+  if (!(spot > 0)) return [];
+  return strikes.filter((row) => Math.abs(row.strike - spot) / spot <= pct);
+}
+
+/** GEXbot Classic / Net GEX convention: walls follow signed net gamma, not gross call/put OI. */
+export function selectGexLevels(strikes: GexStrikeRow[], spot: number): {
+  callWall: number | null;
+  putWall: number | null;
+  pinStrike: number | null;
+} {
+  let callWall: number | null = null;
+  let putWall: number | null = null;
+  let maxPositive = 0;
+  let minNegative = 0;
+  for (const row of strikes) {
+    if (row.netGex > 0 && (callWall == null || row.netGex > maxPositive)) {
+      maxPositive = row.netGex;
+      callWall = row.strike;
+    }
+    if (row.netGex < 0 && (putWall == null || row.netGex < minNegative)) {
+      minNegative = row.netGex;
+      putWall = row.strike;
+    }
+  }
+
+  const near5 = strikesNearSpot(strikes, spot, 0.05);
+  const near15 = strikesNearSpot(strikes, spot, 0.15);
+  const pinPool = near5.length ? near5 : near15.length ? near15 : strikes;
+  let pinStrike: number | null = null;
+  let maxPinPositive = 0;
+  for (const row of pinPool) {
+    if (row.netGex > 0 && (pinStrike == null || row.netGex > maxPinPositive)) {
+      maxPinPositive = row.netGex;
+      pinStrike = row.strike;
+    }
+  }
+  if (pinStrike == null) {
+    let maxAbs = 0;
+    for (const row of pinPool) {
+      const abs = Math.abs(row.netGex);
+      if (pinStrike == null || abs > maxAbs) {
+        maxAbs = abs;
+        pinStrike = row.strike;
+      }
+    }
+  }
+  return { callWall, putWall, pinStrike };
+}
+
 function aggregateBucket(
   contracts: ParsedGexContract[],
   spot: number,
@@ -245,31 +295,7 @@ function aggregateBucket(
     }))
     .sort((a, b) => a.strike - b.strike);
 
-  let callWall: number | null = null;
-  let putWall: number | null = null;
-  let pinStrike: number | null = null;
-  let maxCall = 0;
-  let minPut = 0;
-  let maxPin = 0;
-  const near = strikes.filter((row) => Math.abs(row.strike - spot) / spot <= 0.15);
-  const pinPool = near.length ? near : strikes;
-  for (const row of strikes) {
-    if (row.callGex > maxCall) {
-      maxCall = row.callGex;
-      callWall = row.strike;
-    }
-    if (row.putGex < minPut) {
-      minPut = row.putGex;
-      putWall = row.strike;
-    }
-  }
-  for (const row of pinPool) {
-    const gross = Math.abs(row.callGex) + Math.abs(row.putGex);
-    if (gross > maxPin) {
-      maxPin = gross;
-      pinStrike = row.strike;
-    }
-  }
+  const { callWall, putWall, pinStrike } = selectGexLevels(strikes, spot);
 
   const expiryRows: GexExpiryRow[] = [...byExpiry.entries()]
     .map(([expiry, value]) => {

@@ -1,4 +1,5 @@
 import { compactSymbol } from "../market-venues.ts";
+import { isUsCashSymbol } from "../symbol-search-nav.ts";
 import { isCryptoNewsSymbol } from "./tickers.ts";
 
 export function cryptoTickerToChartSymbol(ticker: string): string | null {
@@ -28,5 +29,6 @@ export function parseWorkspaceSymbolParam(raw: string | null | undefined): strin
   if (/^[A-Z0-9]{5,20}$/.test(compact) && compact.endsWith("USDT") && isCryptoNewsSymbol(compact.slice(0, -4))) {
     return compact;
   }
+  if (isUsCashSymbol(compact)) return compact;
   return null;
 }

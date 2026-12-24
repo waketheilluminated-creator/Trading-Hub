@@ -90,7 +90,7 @@ test("computes per-contract GEX with calls positive and puts negative", () => {
   assert.equal(contractGex({ gamma: 0, openInterest: oi, spot, type: "C" }), 0);
 });
 
-test("selects call wall, put wall, and pin strike from aggregated strike GEX", () => {
+test("selects call wall, put wall, and pin strike from signed net GEX", () => {
   const payload = computeGexPayload({
     symbol: "SPY",
     chain: chain(),
@@ -99,7 +99,9 @@ test("selects call wall, put wall, and pin strike from aggregated strike GEX", (
   const zero = payload.buckets["0dte"];
   assert.equal(zero.callWall, 105);
   assert.equal(zero.putWall, 95);
-  assert.equal(zero.pinStrike, 100);
+  assert.equal(zero.pinStrike, 105);
+  assert.ok(zero.strikes.find((row) => row.strike === zero.callWall).netGex > 0);
+  assert.ok(zero.strikes.find((row) => row.strike === zero.putWall).netGex < 0);
   assert.equal(zero.regime, zero.netGex >= 0 ? "positive" : "negative");
   assert.ok(zero.strikes.some((row) => row.strike === 100 && row.callOi === 1000 && row.putOi === 800));
   assert.ok(payload.buckets.all.byExpiry.length >= 3);

@@ -27,16 +27,16 @@ test("TH-UI-09: tile panel titles stay readable against subsection headings", ()
   const tile = rule(".tile-panel-title");
   assert.match(tile, /text-transform:uppercase/);
   assert.match(kicker, /color:var\(--muted\)/);
-  assert.match(rule(".tile-panel-header"), /border-bottom:2px solid/);
+  assert.match(rule(".tile-panel-header"), /border-bottom:1px solid/);
   assert.match(rule(".tile-panel-header"), /background:var\(--panel\)/);
 });
 
 test("desktop workspace sections have obvious high-contrast borders", () => {
   const rule = (sel) => css.split("\n").find((line) => line.startsWith(`${sel} {`)) ?? "";
-  assert.match(rule(".topbar"), /border:2px solid/);
-  assert.match(rule(".left-rail"), /border:2px solid/);
-  assert.match(rule(".chart-toolbar"), /border:2px solid/);
-  assert.match(rule(".tile-panel"), /border:2px solid/);
+  assert.match(rule(".topbar"), /border: 1px solid/);
+  assert.match(rule(".left-rail"), /border:1px solid/);
+  assert.match(rule(".chart-toolbar"), /border:1px solid/);
+  assert.match(rule(".tile-panel"), /border:1px solid/);
   assert.match(css, /\.tile-splitter:hover/);
   assert.match(css, /\.tile-corner:hover/);
 });

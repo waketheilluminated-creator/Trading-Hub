@@ -38,8 +38,9 @@ test("formats GEX axis ticks and Net regime pill text", () => {
   assert.equal(formatAxisGex(-500_000_000), "-$500M");
   assert.equal(formatAxisGex(2_270_000_000), "+$2.27B");
   assert.deepEqual(niceAxisTicks(-500_000_000, 500_000_000, 5), [-500_000_000, -250_000_000, 0, 250_000_000, 500_000_000]);
-  assert.equal(netRegimeLabel(2_270_000_000, "positive"), "Net +$2.27B · +γ");
-  assert.equal(netRegimeLabel(-1_100_000_000, "negative"), "Net -$1.10B · -γ");
+  assert.equal(netRegimeLabel(2_270_000_000), "+$2.27B");
+  assert.equal(netRegimeLabel(-1_100_000_000), "-$1.10B");
+  assert.doesNotMatch(netRegimeLabel(2_270_000_000), /γ/);
 });
 
 test("places nearby Curve Spot and Flip labels on opposite anchors", () => {

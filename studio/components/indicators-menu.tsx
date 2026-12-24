@@ -3,9 +3,7 @@ import { filterStudyCatalog, type StudyId } from "@/lib/chart-studies.ts";
 
 type IndicatorsMenuProps = {
   added: Partial<Record<StudyId, boolean>>;
-  pineApplied: boolean;
   onToggleStudy(id: StudyId): void;
-  onAddPine(): void;
   open: boolean;
   onOpenChange(open: boolean): void;
 };
@@ -13,7 +11,7 @@ type IndicatorsMenuProps = {
 /** TradingView-like "ƒx Indicators" toolbar button with a searchable add/remove list. */
 // Open state is owned by the workspace so its global Escape handler (which stops
 // propagation) can close this menu before cancelling drawings.
-export function IndicatorsMenu({ added, pineApplied, onToggleStudy, onAddPine, open, onOpenChange }: IndicatorsMenuProps) {
+export function IndicatorsMenu({ added, onToggleStudy, open, onOpenChange }: IndicatorsMenuProps) {
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -28,7 +26,6 @@ export function IndicatorsMenu({ added, pineApplied, onToggleStudy, onAddPine, o
   }, [onOpenChange, open]);
 
   const studies = filterStudyCatalog(query);
-  const showPine = !query.trim() || "pine script custom editor".includes(query.trim().toLowerCase());
 
   return (
     <div className="indicators-menu" ref={rootRef}>
@@ -60,15 +57,7 @@ export function IndicatorsMenu({ added, pineApplied, onToggleStudy, onAddPine, o
                 </li>
               );
             })}
-            {showPine && (
-              <li>
-                <button type="button" className={`indicators-item${pineApplied ? " added" : ""}`} onClick={() => { onAddPine(); onOpenChange(false); }}>
-                  <span className="indicators-item-copy"><strong>Pine script</strong><small>Pine Editor output · runs the editor script</small></span>
-                  <span className="indicators-item-state">{pineApplied ? "↻ Update" : "Add"}</span>
-                </button>
-              </li>
-            )}
-            {!studies.length && !showPine && <li className="indicators-empty">No indicators match.</li>}
+            {!studies.length && <li className="indicators-empty">No indicators match.</li>}
           </ul>
         </div>
       )}
