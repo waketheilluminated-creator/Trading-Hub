@@ -34,6 +34,7 @@ export function GexAttachedPanel({
   minWidth,
   maxRatio,
   onWidth,
+  session,
 }: {
   width: number;
   priceToY: PriceToY | null;
@@ -42,33 +43,45 @@ export function GexAttachedPanel({
   minWidth: number;
   maxRatio: number;
   onWidth: (width: number) => void;
+  session?: {
+    symbol: string;
+    expiry: GexBucketId;
+    payload: GexPayload | null;
+    error: string | null;
+    setSymbol: (symbol: string) => void;
+    setExpiry: (expiry: GexBucketId) => void;
+  };
 }) {
-  const [symbol, setSymbol] = useState("SPX");
+  const [symbolState, setSymbolState] = useState("SPX");
   const [draft, setDraft] = useState("SPX");
-  const [expiry, setExpiry] = useState<GexBucketId>("all");
+  const [expiryState, setExpiryState] = useState<GexBucketId>("all");
   const [tab, setTab] = useState<PanelTab>("ladder");
   const [ladderMode, setLadderMode] = useState<GexLadderMode>("net");
   const [live, setLive] = useState<GexPayload | null>(null);
   const [replay, setReplay] = useState<SnapshotDetail | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotRow[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<string | null>(null);
   const [hoverStrike, setHoverStrike] = useState<number | null>(null);
 
-  const payload = replay?.payload ?? live;
+  const controlled = Boolean(session);
+  const symbol = session?.symbol ?? symbolState;
+  const expiry = session?.expiry ?? expiryState;
+  const payload = replay?.payload ?? session?.payload ?? live;
+  const error = session?.error ?? errorState;
   const bucket: GexBucket | null = payload ? payload.buckets[expiry] : null;
   const syncPrices = Boolean(
     priceToY && chartSpot && bucket && Math.abs(chartSpot - bucket.spot) / bucket.spot <= 0.2,
   );
 
   const loadLive = useCallback(async (nextSymbol: string) => {
-    setError(null);
+    setErrorState(null);
     try {
       const response = await fetch(`/api/gex?symbol=${encodeURIComponent(nextSymbol)}`, { cache: "no-store" });
       const body = await response.json() as GexPayload & { error?: string };
       if (!response.ok) throw new Error(body.error || "GEX request failed");
       setLive(body);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "GEX request failed");
+      setErrorState(cause instanceof Error ? cause.message : "GEX request failed");
     }
   }, []);
 
@@ -84,21 +97,27 @@ export function GexAttachedPanel({
 
   useEffect(() => {
     const start = window.setTimeout(() => {
-      void loadLive(symbol);
+      if (!controlled) void loadLive(symbol);
       void loadSnapshots(symbol);
     }, 0);
     return () => window.clearTimeout(start);
-  }, [loadLive, loadSnapshots, symbol]);
+  }, [controlled, loadLive, loadSnapshots, symbol]);
 
   const applySymbol = (next: string) => {
     const symbolNext = next.trim().toUpperCase();
     if (!/^[A-Z]{1,6}$/.test(symbolNext)) {
-      setError("Symbol must be 1–6 letters.");
+      setErrorState("Symbol must be 1–6 letters.");
       return;
     }
-    setSymbol(symbolNext);
+    if (session) session.setSymbol(symbolNext);
+    else setSymbolState(symbolNext);
     setDraft(symbolNext);
     setReplay(null);
+  };
+
+  const applyExpiry = (next: GexBucketId) => {
+    if (session) session.setExpiry(next);
+    else setExpiryState(next);
   };
 
   const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -147,7 +166,7 @@ export function GexAttachedPanel({
         </div>
         <div className="gex-seg gex-attach-expiry" role="tablist" aria-label="Expiry filter">
           {EXPIRIES.map((item) => (
-            <button key={item.id} type="button" role="tab" aria-selected={expiry === item.id} className={expiry === item.id ? "is-active" : ""} onClick={() => setExpiry(item.id)}>{item.label}</button>
+            <button key={item.id} type="button" role="tab" aria-selected={expiry === item.id} className={expiry === item.id ? "is-active" : ""} onClick={() => applyExpiry(item.id)}>{item.label}</button>
           ))}
         </div>
         {replay ? (

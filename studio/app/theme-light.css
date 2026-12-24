@@ -1101,6 +1101,10 @@ html.theme-light .gex-replay-banner button {
     color: #fbfbfb;
     background: #191919
 }
+html.theme-light .gex-kpi-dock {
+    background: #fbfbfb;
+    border-bottom: 1px solid #e6e6e6
+}
 html.theme-light .gex-kpi {
     background: #f3f3f3;
     border: 1px solid #e6e6e6
@@ -1113,6 +1117,9 @@ html.theme-light .gex-kpi strong {
 }
 html.theme-light .gex-kpi em {
     color: #515151
+}
+html.theme-light .gex-kpi-resizer:hover .gex-kpi-grip, html.theme-light .gex-kpi-resizer:active .gex-kpi-grip {
+    background: #515151
 }
 html.theme-light .gex-kpi em.is-pos, html.theme-light .gex-kpi strong.is-pos, html.theme-light .gex-tag.is-pos {
     color: #089981

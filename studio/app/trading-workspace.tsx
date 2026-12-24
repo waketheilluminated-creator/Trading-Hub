@@ -142,6 +142,8 @@ import { readWorkspaceSymbolParam, subscribeWorkspaceSymbolParam } from "@/lib/n
 import { commitUserFeatures, readClientUserFeatures, subscribeUserFeatures, type UserFeatures } from "@/lib/user-features.ts";
 import { WorkspaceSettingsModal } from "@/components/workspace-settings-modal";
 import { GexAttachedPanel } from "./gex/gex-attached-panel";
+import { GexKpiPanel } from "./gex/gex-kpi-panel";
+import { useGexSession } from "@/lib/gex/session.ts";
 import { savePineSource, usePineSource } from "./pine-source";
 
 type Candle = CandlestickData<Time> & { volume?: number };
@@ -384,6 +386,8 @@ export function TradingWorkspace() {
   const userFeatures = useSyncExternalStore(subscribeUserFeatures, readClientUserFeatures, (): UserFeatures => ({ gex: false, newsShortcut: true }));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mainGexWidth, setMainGexWidth] = useState(320);
+  const [mainGexKpiHeight, setMainGexKpiHeight] = useState(82);
+  const gexSession = useGexSession(userFeatures.gex);
   const chartOpen = openPanelIds.includes("chart");
   const keyLevelsPanelOpen = openPanelIds.includes("key-levels");
   const largeOrdersPanelOpen = openPanelIds.includes("large-orders");
@@ -812,8 +816,17 @@ export function TradingWorkspace() {
     const detachPriceAxis = chartHost.current ? attachPriceAxisGestures(chartHost.current, chart) : () => {};
     drawingController.attach(chartHost.current);
     drawingPrimitive.setState(drawingsRef.current, drawingController.getSession(), candleTimesRef.current);
+    const publishRange = () => {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (!range || !chartHost.current) return;
+      chartHost.current.dataset.logicalFrom = range.from.toFixed(3);
+      chartHost.current.dataset.logicalTo = range.to.toFixed(3);
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(publishRange);
+    publishRange();
     setChartVersion((value) => value + 1);
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(publishRange);
       detachPriceAxis();
       drawingSaveScheduler.flush();
       drawingController.detach();
@@ -1695,11 +1708,15 @@ export function TradingWorkspace() {
     const chart = chartRef.current;
     if (!chart) return;
     const range = chart.timeScale().getVisibleLogicalRange();
-    const frame = window.requestAnimationFrame(() => {
-      if (range) chart.timeScale().setVisibleLogicalRange(range);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [userFeatures.gex, mainGexWidth]);
+    if (!range) return;
+    const restore = () => chart.timeScale().setVisibleLogicalRange(range);
+    const frame = window.requestAnimationFrame(restore);
+    const timer = window.setTimeout(restore, 40);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [userFeatures.gex, mainGexWidth, mainGexKpiHeight]);
 
   const startConsoleResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -1795,6 +1812,7 @@ export function TradingWorkspace() {
               </div>
               <div className="toolbar-cluster"><button className={`chart-replay-button${replay ? " active" : ""}`} data-replay={replay?.phase ?? "off"} aria-pressed={!!replay} aria-label="Bar replay" title={replay ? REPLAY_TOOLTIP_ON : REPLAY_TOOLTIP} onClick={() => setReplay(replay ? null : { phase: "pick", symbol })}><ReplayIcon /></button><button className="chart-alert-button" aria-label="Create alert (Alt+A)" title={replay ? "Alerts are disabled during replay" : "Create alert (Alt+A)"} disabled={!!replay} onClick={() => setShowAlertForm(true)}><span aria-hidden="true">◷</span> Alert</button><span className="toolbar-separator" /><select aria-label="Chart market venue" className="toolbar-venue-select" value={chartVenue} onChange={(event) => { const venue = event.target.value; if (!isMarketVenue(venue)) return; beginMarketLoad(); setChartVenue(venue); }}>{venueOptions()}</select><span className="toolbar-separator" /><span className={`live-dot ${marketStatus.phase === "error" ? "error" : connected ? "online" : marketStatus.phase === "polling" ? "polling" : ""}`} /><span className="live-copy">{marketStatus.phase === "error" ? "Market error" : marketStatus.phase === "live" ? `Live · ${venueLabel(activeVenue)}` : marketStatus.phase === "polling" ? `Polling · ${venueLabel(activeVenue)}` : "Connecting"}</span><span className="toolbar-separator" /><select aria-label="History bars" title="Bars of history to load" className="toolbar-venue-select toolbar-bars-select" value={barCount} onChange={(event) => writeBarCountPref(Number(event.target.value))}>{CHART_BAR_COUNT_OPTIONS.map((count) => <option key={count} value={count}>{count.toLocaleString("en-US")} bars</option>)}</select><button className="time-button" title="Fit all bars and auto-scale price" onClick={() => fitChartView(chartRef.current)}>Fit</button></div>
             </div>
+            {userFeatures.gex ? <GexKpiPanel bucket={gexSession.bucket} sourceAsof={gexSession.payload?.sourceAsof ?? null} onHeight={setMainGexKpiHeight} /> : null}
             <div className="chart-gex-split">
             <div className="chart-region">
               <DrawingToolbar
@@ -1886,6 +1904,7 @@ export function TradingWorkspace() {
                 minWidth={220}
                 maxRatio={0.55}
                 onWidth={setMainGexWidth}
+                session={gexSession}
               />
             ) : null}
             </div>

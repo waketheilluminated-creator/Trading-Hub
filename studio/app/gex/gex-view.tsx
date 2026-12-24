@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { GexBucket, GexBucketId, GexPayload } from "@/lib/gex/calc.ts";
 import type { GexCandle, GexCandleInterval } from "@/lib/gex/candles.ts";
-import { distancePct, formatEtDateTime, formatEtStamp, formatGexUsd, formatOi, formatSpot, formatStrike } from "@/lib/gex/format.ts";
+import { formatEtDateTime, formatEtStamp, formatGexUsd, formatOi, formatSpot, formatStrike } from "@/lib/gex/format.ts";
 import { GexCandles, type PriceToY } from "./gex-candles";
 import { GexCurve, GexLadder, type GexLadderMode } from "./gex-chart";
+import { GexKpiPanel } from "./gex-kpi-panel";
 
 const PRESETS = ["SPX", "SPY", "QQQ", "NVDA", "TSLA", "AAPL", "META", "AMD"] as const;
 const EXPIRIES: Array<{ id: GexBucketId; label: string }> = [
@@ -312,18 +313,7 @@ export function GexView() {
         </div>
       ) : null}
 
-      <section className="gex-kpis" aria-label="GEX key levels">
-        <article className="gex-kpi"><span>Spot</span><strong>{formatSpot(bucket?.spot)}</strong><em>{payload ? formatEtStamp(payload.sourceAsof) : "—"}</em></article>
-        <article className="gex-kpi">
-          <span>Net GEX</span>
-          <strong>{formatGexUsd(bucket?.netGex)}</strong>
-          <em className={bucket?.regime === "negative" ? "is-neg" : "is-pos"}>{bucket ? (bucket.regime === "positive" ? "Positive γ" : "Negative γ") : "—"}</em>
-        </article>
-        <article className="gex-kpi"><span>Call Wall</span><strong className="is-pos">{formatStrike(bucket?.callWall)}</strong><em>{distancePct(bucket?.callWall, bucket?.spot ?? 0)}</em></article>
-        <article className="gex-kpi"><span>Put Wall</span><strong className="is-neg">{formatStrike(bucket?.putWall)}</strong><em>{distancePct(bucket?.putWall, bucket?.spot ?? 0)}</em></article>
-        <article className="gex-kpi"><span>Gamma Flip</span><strong className="is-flip">{bucket?.gammaFlip != null ? bucket.gammaFlip.toFixed(2) : "—"}</strong><em>{bucket?.gammaFlip != null && bucket.spot ? (bucket.spot >= bucket.gammaFlip ? "spot above flip" : "spot below flip") : "—"} {distancePct(bucket?.gammaFlip, bucket?.spot ?? 0)}</em></article>
-        <article className="gex-kpi"><span>Max Pin</span><strong className="is-pin">{formatStrike(bucket?.pinStrike)}</strong><em>{bucket ? formatGexUsd(Math.abs(bucket.callGex) + Math.abs(bucket.putGex)) : "—"}</em></article>
-      </section>
+      <GexKpiPanel bucket={bucket} sourceAsof={payload?.sourceAsof ?? null} />
 
       {error ? <p className="gex-error" role="alert">{error}</p> : null}
       {loading && !payload ? <p className="gex-empty">Loading delayed chain…</p> : null}
