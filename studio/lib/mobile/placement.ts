@@ -23,6 +23,16 @@ export type TapResult = {
 export const TAP_MAX_MS = 300;
 export const TAP_MAX_PX = 8;
 export const COMPAT_MOUSE_MS = 700;
+/** Touch taps on drawing tools activate on pointerup. Chromium sometimes drops the synthesized click. */
+export const TOOL_CLICK_SUPPRESS_MS = 500;
+
+export function shouldActivateToolOnPointerUp(input: { pointerType: string; movedPx: number }): boolean {
+  return input.pointerType !== "mouse" && input.movedPx <= TAP_MAX_PX;
+}
+
+export function shouldIgnoreToolClick(now: number, suppressUntil: number): boolean {
+  return suppressUntil > 0 && now < suppressUntil;
+}
 
 export function clampCrosshair(point: Crosshair, pane: PaneBox): Crosshair {
   return {

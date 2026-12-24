@@ -91,7 +91,10 @@ import {
   commitTap,
   crosshairAfterMove,
   defaultCrosshair,
+  shouldActivateToolOnPointerUp,
   shouldIgnoreCompatMouse,
+  shouldIgnoreToolClick,
+  TOOL_CLICK_SUPPRESS_MS,
   type Crosshair,
   type PaneBox,
   type Placement,
@@ -390,6 +393,8 @@ export function MobileChart() {
   const gestureRef = useRef<OverlayGesture | null>(null);
   const pointersRef = useRef(new Set<number>());
   const lastTouchRef = useRef(0);
+  const toolPressRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const toolClickSuppressUntilRef = useRef(0);
   const drawingsRef = useRef<MobileDrawing[]>([]);
   const selectedRef = useRef<string | null>(null);
   const showDrawingsRef = useRef(true);
@@ -619,6 +624,29 @@ export function MobileChart() {
     setCrosshair(next.crosshair);
     setDraft(nextDraft);
     if (!nextDraft) setPreview(null);
+  }
+
+  function onToolPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse") return;
+    toolPressRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  function onToolPointerUp(event: ReactPointerEvent<HTMLButtonElement>, id: MobileTool) {
+    const press = toolPressRef.current;
+    toolPressRef.current = null;
+    if (!press || press.id !== event.pointerId) return;
+    const movedPx = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+    if (!shouldActivateToolOnPointerUp({ pointerType: event.pointerType, movedPx })) return;
+    toolClickSuppressUntilRef.current = performance.now() + TOOL_CLICK_SUPPRESS_MS;
+    onPickTool(id);
+  }
+
+  function onToolClick(id: MobileTool) {
+    if (shouldIgnoreToolClick(performance.now(), toolClickSuppressUntilRef.current)) {
+      toolClickSuppressUntilRef.current = 0;
+      return;
+    }
+    onPickTool(id);
   }
 
   function onPickTool(id: MobileTool) {
@@ -1688,7 +1716,7 @@ export function MobileChart() {
               <span aria-hidden="true">{toolbarOpen ? "⌃" : "⌄"}</span>
             </button>
             {toolbarOpen && MOBILE_TOOLS.map((item) => (
-              <button key={item.id} type="button" className={`m-tool ${tool === item.id ? "is-on" : ""}`} data-tool={item.id} aria-label={item.label} aria-pressed={tool === item.id} title={item.label} onClick={() => onPickTool(item.id)}>
+              <button key={item.id} type="button" className={`m-tool ${tool === item.id ? "is-on" : ""}`} data-tool={item.id} aria-label={item.label} aria-pressed={tool === item.id} title={item.label} onPointerDown={onToolPointerDown} onPointerUp={(event) => onToolPointerUp(event, item.id)} onPointerCancel={() => { toolPressRef.current = null; }} onClick={() => onToolClick(item.id)}>
                 <ToolGlyph tool={item.id} />
               </button>
             ))}
