@@ -19,6 +19,11 @@ const SKIP_SELECTOR = /cvd-oi-chart|cex-netflow-chart|cvd-oi-legend i|cex-netflo
 // Hand-tuned tokens: readable accents on white, TradingView-like light neutrals.
 const LIGHT_TOKENS = `html.theme-light {
   color-scheme: light;
+  --th-bg: #f5f7fa; --th-pane: #ffffff; --th-elevated: #ffffff;
+  --th-divider: #d6dbe3; --th-grid: #eef1f5;
+  --th-text: #131722; --th-text-secondary: #4a5466; --th-text-muted: #787f8c;
+  --th-hover: rgba(19,23,34,0.05); --th-active: rgba(19,23,34,0.08);
+  --th-up: #089981; --th-down: #f23645; --th-radius: 4px;
   --ink: #131722; --muted: #4a5466; --faint: #787f8c; --panel: #ffffff;
   --panel-2: #f0f3f7; --line: #d6dbe3; --bg: #f5f7fa; --accent: #0f8f55;
   --cyan: #0b84a0; --red: #d93a43; --amber: #b7791f;

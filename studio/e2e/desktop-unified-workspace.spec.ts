@@ -137,13 +137,27 @@ test.describe("unified workspace geometry and GEX add-on", () => {
     await expect(page.locator("[aria-label='Chart market venue']")).toHaveCount(0);
     const panel = page.locator("[data-main-gex-panel='true']");
     await expect(panel.locator("[data-gex-empty='true']")).toHaveCount(0);
-    await expect(panel.locator("[data-gex-snapshots='true']")).toBeVisible();
+    await expect(panel.locator("[data-gex-snapshots='true']")).toHaveCount(0);
+    await expect(panel.getByRole("tab", { name: "Snapshots" })).toHaveCount(0);
     await expect(panel.locator("[data-gex-net-pill='true']")).toContainText("+$1.99B");
     await expect(panel.locator("[data-gex-net-pill='true']")).not.toContainText("γ");
     await expect(panel.locator("[data-gex-chart='net']")).toBeVisible();
 
     const labels = await panel.locator("[data-gex-chart='net']").getAttribute("data-gex-level-labels");
     expect(labels).toBeTruthy();
+    const legend = panel.locator("[data-gex-level-legend='true']");
+    await expect(legend).toBeVisible();
+    await expect(legend).toContainText("Spot");
+    await expect(legend).toContainText("CW");
+    await expect(legend).toContainText("PW");
+    await expect(legend).toContainText("Pin");
+    await expect(legend).toContainText("Flip");
+    const legendBox = await legend.boundingBox();
+    const gexChartBox = await panel.locator("[data-gex-chart='net']").boundingBox();
+    expect(legendBox && gexChartBox).toBeTruthy();
+    expect(legendBox!.y).toBeLessThan(gexChartBox!.y + 28);
+    expect(legendBox!.x + legendBox!.width).toBeGreaterThan(gexChartBox!.x + gexChartBox!.width - 16);
+    expect(legendBox!.x).toBeGreaterThan(gexChartBox!.x + gexChartBox!.width * 0.45);
     const chartBox = await panel.locator("[data-gex-chart='net']").boundingBox();
     const panelBox = await panel.boundingBox();
     expect(chartBox && panelBox).toBeTruthy();

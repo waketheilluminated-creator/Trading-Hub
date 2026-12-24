@@ -73,12 +73,16 @@ test.describe("unified GEX add-on on the main chart", () => {
     await expect(page.locator("[data-gex-chart='curve']")).toBeVisible();
   });
 
-  test("snapshots selector replays a historical open snapshot", async ({ page }) => {
+  test("GEX panel omits Snapshots controls and keeps the snapshots API unused by the UI", async ({ page }) => {
     await page.goto("/?gex=1&symbol=SPX");
-    await expect(page.locator("[data-gex-snapshots='true']")).toBeVisible();
-    await page.locator("[data-gex-snapshots='true']").selectOption("101");
-    await expect(page.locator("[data-gex-replay='true']")).toContainText("Viewing snapshot");
-    await page.getByRole("button", { name: "Back to Live" }).click();
-    await expect(page.locator("[data-gex-replay='true']")).toHaveCount(0);
+    const panel = page.locator("[data-main-gex-panel='true']");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Snapshots" })).toHaveCount(0);
+    await expect(panel.locator("[data-gex-snapshots='true']")).toHaveCount(0);
+    await expect(panel.getByText("Live (15m delayed)")).toHaveCount(0);
+    await expect(panel.getByRole("tab", { name: "Ladder" })).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Strikes" })).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Expiry" })).toBeVisible();
+    await expect(panel.getByRole("tab", { name: "Curve" })).toBeVisible();
   });
 });

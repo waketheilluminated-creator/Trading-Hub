@@ -16,13 +16,13 @@ export type ChartPalette = {
   oi: string;
 };
 
-// Dark keeps the original studio colours; light follows TradingView's light chart.
+// Dark follows Obsidian Hairline; light stays a clean TradingView-like fallback.
 const PALETTES: Record<ThemeName, ChartPalette> = {
   dark: {
-    background: "#0b1017", text: "#748094", grid: "#17202b", border: "#27313f",
-    crosshair: "#59677a", crosshairLabel: "#344154",
-    paneSeparator: "#27313f", paneSeparatorHover: "rgba(118, 231, 164, 0.16)",
-    up: "#53c990", down: "#e76770", ema9: "#62d6e8", ema21: "#f2c66d", oi: "#62d6e8",
+    background: "#0B0E11", text: "#848E9C", grid: "rgba(255,255,255,0.035)", border: "rgba(255,255,255,0.06)",
+    crosshair: "rgba(255,255,255,0.18)", crosshairLabel: "#12161C",
+    paneSeparator: "rgba(255,255,255,0.06)", paneSeparatorHover: "rgba(255,255,255,0.12)",
+    up: "#0ECB81", down: "#F6465D", ema9: "#848E9C", ema21: "#5E6673", oi: "#848E9C",
   },
   light: {
     background: "#ffffff", text: "#434651", grid: "#eef1f5", border: "#d6dbe3",

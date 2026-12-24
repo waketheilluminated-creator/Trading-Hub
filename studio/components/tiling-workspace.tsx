@@ -7,15 +7,17 @@ import {
   collectPanelIds,
   dockPanel,
   dropPreviewRect,
+  findLeaf,
   hitDropTarget,
   layoutRects,
   listSplitters,
   resizeCorner,
   resizeSplit,
+  togglePanelCollapse,
 } from "@/lib/workspace-layout.js";
 
 type Rect = { x: number; y: number; w: number; h: number };
-type Tree = { type: string; id: string; panelId?: string; dir?: string; ratio?: number; first?: Tree; second?: Tree };
+type Tree = { type: string; id: string; panelId?: string; dir?: string; ratio?: number; collapsed?: boolean; first?: Tree; second?: Tree };
 type DropTarget = { kind: "panel" | "viewport"; panelId?: string; edge: string } | null;
 
 type TilingWorkspaceProps = {
@@ -134,6 +136,10 @@ export function TilingWorkspace({ tree, onTreeChange, renderPanel, onAddPanelReq
     onTreeChange(closePanel(treeRef.current, panelId) as Tree);
   }, [onTreeChange]);
 
+  const toggleCollapseById = useCallback((panelId: string) => {
+    onTreeChange(togglePanelCollapse(treeRef.current, panelId, boundsRef.current) as Tree);
+  }, [onTreeChange]);
+
   return (
     <div className="tile-workspace" ref={hostRef} data-testid="tile-workspace" data-panel-count={panelIds.length}>
       {geometry.leaves.length === 0 ? (
@@ -142,21 +148,35 @@ export function TilingWorkspace({ tree, onTreeChange, renderPanel, onAddPanelReq
         </div>
       ) : geometry.leaves.map((leaf) => {
         const meta = PANEL_META[leaf.panelId as keyof typeof PANEL_META];
+        const collapsed = findLeaf(tree, leaf.panelId)?.collapsed === true;
         return (
           <section
             key={leaf.id}
-            className={`tile-panel tile-panel-${leaf.panelId}`}
+            className={`tile-panel tile-panel-${leaf.panelId}${collapsed ? " is-collapsed" : ""}`}
             data-testid="tile-panel"
             data-panel-id={leaf.panelId}
+            data-panel-collapsed={collapsed ? "true" : "false"}
             style={{ left: leaf.rect.x, top: leaf.rect.y, width: leaf.rect.w, height: leaf.rect.h }}
           >
             <header
               className="tile-panel-header"
               data-testid="tile-panel-header"
               onPointerDown={(event) => startDrag(leaf.panelId, event)}
+              onDoubleClick={() => toggleCollapseById(leaf.panelId)}
             >
               <span className="tile-drag-handle" aria-hidden="true" />
               <span className="tile-panel-title">{meta?.title ?? leaf.panelId}</span>
+              <button
+                type="button"
+                className="tile-panel-collapse"
+                aria-label={collapsed ? `Expand ${meta?.title ?? leaf.panelId}` : `Collapse ${meta?.title ?? leaf.panelId}`}
+                title={collapsed ? `Expand ${meta?.title ?? leaf.panelId}` : `Collapse ${meta?.title ?? leaf.panelId}`}
+                aria-expanded={!collapsed}
+                data-collapse-panel={leaf.panelId}
+                onClick={() => toggleCollapseById(leaf.panelId)}
+              >
+                {collapsed ? "▸" : "▾"}
+              </button>
               <button
                 type="button"
                 className="tile-panel-close"
@@ -168,9 +188,11 @@ export function TilingWorkspace({ tree, onTreeChange, renderPanel, onAddPanelReq
                 ×
               </button>
             </header>
-            <div className={`${leaf.panelId === "pine" ? "bottom-panel " : ""}tile-panel-body${leaf.panelId === "advanced" || leaf.panelId === "alerts" ? " right-panel" : ""}`}>
-              {renderPanel(leaf.panelId)}
-            </div>
+            {collapsed ? null : (
+              <div className={`${leaf.panelId === "pine" ? "bottom-panel " : ""}tile-panel-body${leaf.panelId === "advanced" || leaf.panelId === "alerts" ? " right-panel" : ""}`}>
+                {renderPanel(leaf.panelId)}
+              </div>
+            )}
           </section>
         );
       })}

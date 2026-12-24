@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import Link from "next/link";
 import {
   BaselineSeries, CandlestickSeries, ColorType, createChart, CrosshairMode, createSeriesMarkers, HistogramSeries, LineSeries, LineStyle, LineType,
-  type CandlestickData, type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi,
+  type CandlestickData, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi,
   type LineData, type MouseEventParams, type SeriesMarker, type SeriesType, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import {
@@ -326,6 +326,8 @@ export function TradingWorkspace() {
   const chartRangeRef = useRef<{ from: number; to: number } | null>(null);
   const restoringChartRangeRef = useRef(false);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const gexPriceLinesRef = useRef<IPriceLine[]>([]);
   const fastSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const slowSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const cvdSeriesRef = useRef<ISeriesApi<"Baseline"> | null>(null);
@@ -752,23 +754,31 @@ export function TradingWorkspace() {
     const chart = createChart(chartHost.current, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#0b1017" },
-        textColor: "#748094",
-        fontFamily: "var(--font-geist-mono)",
+        background: { type: ColorType.Solid, color: "#0B0E11" },
+        textColor: "#848E9C",
+        fontFamily: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
         fontSize: 10,
-        panes: { separatorColor: "#27313f", separatorHoverColor: "rgba(118, 231, 164, 0.16)", enableResize: true },
+        panes: { separatorColor: "rgba(255,255,255,0.06)", separatorHoverColor: "rgba(255,255,255,0.12)", enableResize: true },
       },
-      grid: { vertLines: { color: "#17202b" }, horzLines: { color: "#17202b" } },
-      rightPriceScale: { borderColor: "#27313f", scaleMargins: { top: 0.09, bottom: 0.08 } },
-      timeScale: { borderColor: "#27313f", timeVisible: true, secondsVisible: false, rightOffset: LIQ_ZONE_RIGHT_OFFSET_BARS, barSpacing: 7, minBarSpacing: 0.1 },
+      grid: { vertLines: { color: "rgba(255,255,255,0.035)" }, horzLines: { color: "rgba(255,255,255,0.035)" } },
+      rightPriceScale: { borderColor: "rgba(255,255,255,0.06)", scaleMargins: { top: 0.09, bottom: 0.18 } },
+      timeScale: { borderColor: "rgba(255,255,255,0.06)", timeVisible: true, secondsVisible: false, rightOffset: LIQ_ZONE_RIGHT_OFFSET_BARS, barSpacing: 7, minBarSpacing: 0.1 },
       // Free crosshair: the horizontal line follows the mouse instead of magnet-snapping to OHLC. Measuring uses raw pointer prices.
-      crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "#59677a", width: 1, labelBackgroundColor: "#344154" }, horzLine: { color: "#59677a", width: 1, labelBackgroundColor: "#344154" } },
+      crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "rgba(255,255,255,0.18)", width: 1, labelBackgroundColor: "#12161C" }, horzLine: { color: "rgba(255,255,255,0.18)", width: 1, labelBackgroundColor: "#12161C" } },
       handleScale: true, handleScroll: true,
     });
     // Apply the saved theme synchronously so a light reload never paints a dark chart frame.
     const initialTheme = currentDocumentTheme();
     chart.applyOptions(chartThemeOptions(initialTheme));
     const candleSeries = chart.addSeries(CandlestickSeries, { ...candleThemeOptions(initialTheme), borderVisible: false });
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    volumeSeriesRef.current = volumeSeries;
     const drawingPrimitive = new DrawingPrimitive();
     const largeOrderPrimitive = new LargeOrderSrPrimitive();
     const largeTradePrimitive = new LargeTradeMarkersPrimitive();
@@ -824,7 +834,7 @@ export function TradingWorkspace() {
     });
     const fastSeries = chart.addSeries(LineSeries, { color: "#62d6e8", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
     const slowSeries = chart.addSeries(LineSeries, { color: "#f2c66d", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
-    chartRef.current = chart; candleSeriesRef.current = candleSeries; fastSeriesRef.current = fastSeries; slowSeriesRef.current = slowSeries;
+    chartRef.current = chart; candleSeriesRef.current = candleSeries; volumeSeriesRef.current = volumeSeries; fastSeriesRef.current = fastSeries; slowSeriesRef.current = slowSeries;
     cvdSeriesRef.current = null; oiSeriesRef.current = null;
     drawingPrimitiveRef.current = drawingPrimitive;
     largeOrderPrimitiveRef.current = largeOrderPrimitive;
@@ -861,13 +871,18 @@ export function TradingWorkspace() {
       if (liqHeatmapPrimitiveRef.current === liqHeatmapPrimitive) liqHeatmapPrimitiveRef.current = null;
       if (drawingSaveSchedulerRef.current === drawingSaveScheduler) drawingSaveSchedulerRef.current = null;
       chart.remove();
-      chartRef.current = null; candleSeriesRef.current = null; fastSeriesRef.current = null; slowSeriesRef.current = null;
+      chartRef.current = null; candleSeriesRef.current = null; volumeSeriesRef.current = null; gexPriceLinesRef.current = []; fastSeriesRef.current = null; slowSeriesRef.current = null;
       cvdSeriesRef.current = null; oiSeriesRef.current = null;
     };
   }, [applyDrawingTool, chartOpen, clearDrawingTextEntry]);
 
   useEffect(() => {
     candleSeriesRef.current?.setData(candles);
+    volumeSeriesRef.current?.setData(candles.map((candle) => ({
+      time: candle.time,
+      value: candle.volume ?? 0,
+      color: candle.close >= candle.open ? "rgba(14,203,129,0.32)" : "rgba(246,70,93,0.32)",
+    })));
     fastSeriesRef.current?.setData(showFast ? calculateEma(candles, 9) : []);
     slowSeriesRef.current?.setData(showSlow ? calculateEma(candles, 21) : []);
     const candleTimes = candles.map((candle) => Number(candle.time)).filter(Number.isFinite).sort((a, b) => a - b);
@@ -884,6 +899,33 @@ export function TradingWorkspace() {
     fastSeriesRef.current?.applyOptions({ visible: !fastHidden });
     slowSeriesRef.current?.applyOptions({ visible: !slowHidden });
   }, [chartVersion, fastHidden, slowHidden]);
+
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    for (const line of gexPriceLinesRef.current) {
+      try { series.removePriceLine(line); } catch { /* Chart teardown already dropped the line. */ }
+    }
+    gexPriceLinesRef.current = [];
+    const bucket = userFeatures.gex ? gexSession.bucket : null;
+    if (!bucket) return;
+    const add = (price: number | null, color: string, title: string, dashed: boolean) => {
+      if (price == null || !(price > 0)) return;
+      gexPriceLinesRef.current.push(series.createPriceLine({
+        price,
+        color,
+        lineWidth: 1,
+        lineStyle: dashed ? LineStyle.Dashed : LineStyle.Dotted,
+        axisLabelVisible: false,
+        title,
+      }));
+    };
+    add(bucket.spot, "#848E9C", `Spot ${bucket.spot.toFixed(2)}`, false);
+    add(bucket.callWall, "#0ECB81", bucket.callWall != null ? `Call Wall ${bucket.callWall}` : "Call Wall", true);
+    add(bucket.putWall, "#F6465D", bucket.putWall != null ? `Put Wall ${bucket.putWall}` : "Put Wall", true);
+    add(bucket.gammaFlip, "#848E9C", bucket.gammaFlip != null ? `Gamma Flip ${bucket.gammaFlip.toFixed(2)}` : "Gamma Flip", true);
+    add(bucket.pinStrike, "#5E6673", bucket.pinStrike != null ? `Max Pin ${bucket.pinStrike}` : "Max Pin", true);
+  }, [chartVersion, gexSession.bucket, userFeatures.gex]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -1901,7 +1943,7 @@ export function TradingWorkspace() {
               />
               <div className={`chart-stage ${drawingCursorClass}`} data-drawing-phase={drawingSession.phase} data-drawing-count={drawings.length} data-cvd-pane={showCvdPane ? "on" : "off"} data-oi-pane={showOiPane ? "on" : "off"} data-large-order-sr={showLargeOrderSr ? "on" : "off"} data-large-trades={showLargeTrades ? "on" : "off"} data-large-order-list={showLargeOrderSr || showLargeTrades ? "on" : "off"} data-liq-heatmap={showLiqHeatmap ? "on" : "off"} data-replay-active={replayCursor != null ? "on" : "off"} data-liq-anchor={liqAnchorTime ?? ""} data-last-visible={candles.at(-1)?.time ?? ""}>
               <div className="chart-legend">
-                <div className="market-head"><h1>{usCash ? symbol : `${symbol.replace("USDT", "/USDT")} Perpetual`}</h1><span className="exchange-pill">{usCash ? "YAHOO" : venueLabel(activeVenue).toUpperCase()}</span></div>
+                <div className="market-head"><h1>{usCash ? symbol : `${symbol.replace("USDT", "/USDT")} Perpetual`}</h1><span className="exchange-pill">{usCash ? "YAHOO" : venueLabel(activeVenue).toUpperCase()}</span>{usCash ? <span className="delayed-feed-badge" data-delayed-feed="true">Yahoo · US Equity · Delayed 15m</span> : null}</div>
                 <div className="quote-line"><span className="price" data-price-precision={pricePrecision ?? ""}>{fmtPrice(last?.close ?? null)}</span><span className={change >= 0 ? "positive" : "negative"}>{change >= 0 ? "+" : ""}{change.toFixed(2)}%</span><span>H {fmtPrice(last?.high ?? null)}</span><span>L {fmtPrice(last?.low ?? null)}</span></div>
                 <ChartStudyLegend rows={legendRows} onToggleVisible={toggleStudyVisible} onRemove={removeStudy} />
                 {showLiqHeatmap && <div className="indicator-label" data-liq-heatmap-legend="on"><span data-liq-legend="above"><i style={{ background: `rgba(${LIQ_SHORT_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_SHORT_RGB})` }} />{LIQ_LEGEND_ABOVE}</span><span data-liq-legend="below"><i style={{ background: `rgba(${LIQ_LONG_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_LONG_RGB})` }} />{LIQ_LEGEND_BELOW}</span>{liqZones.length > 0 && <span data-liq-zone-count={liqZones.length}>{liqZones.length} zone{liqZones.length > 1 ? "s" : ""}</span>}{liqZones.length > 0 && <span className="liq-risk-key" data-liq-legend-risk><i className="liq-risk-medium" data-border-px={liqZoneBorderWidth("中")} />{LIQ_LEGEND_RISK_MEDIUM}<i className="liq-risk-high" data-border-px={liqZoneBorderWidth("高")} />{LIQ_LEGEND_RISK_HIGH}<i className="liq-risk-extreme" data-border-px={liqZoneBorderWidth("极高")} />{LIQ_LEGEND_RISK_EXTREME}</span>}{liqUpdatedLabel && <span className="liq-updated" data-liq-updated>{liqUpdatedLabel}</span>}{liqVenuesFailed.length > 0 && <span className="liq-venues-warning" role="note" data-liq-venues-failed={liqVenuesFailed.join(",")} title={replay ? `No historical OI for replay: ${liqVenuesFailed.join(", ")}` : `Estimator could not reach: ${liqVenuesFailed.join(", ")}`}>⚠ {replay ? `回放不可用 unavailable: ${liqVenuesFailed.join(", ")}` : `${liqVenuesFailed.length} venue${liqVenuesFailed.length > 1 ? "s" : ""} failed`}</span>}{liqZones.length > 0 && !replay && <button type="button" className={`liq-zone-bell${zoneAlertsOn ? " active" : ""}`} data-liq-zone-alert={zoneAlertsOn ? "on" : "off"} aria-pressed={zoneAlertsOn} aria-label={ZONE_ALERT_LABEL} title={zoneAlertError ?? `${ZONE_ALERT_LABEL}${zoneAlertsOn ? "（已开启）" : ""}`} disabled={zoneAlertBusy} onClick={() => void toggleZoneAlerts()}>{zoneAlertsOn ? "🔔" : "🔕"}</button>}<button type="button" className="indicator-remove" aria-label="Remove liquidation heatmap" title="Hide liquidation heatmap" onClick={() => setShowLiqHeatmap(false)}>×</button></div>}
@@ -1949,7 +1991,7 @@ export function TradingWorkspace() {
                   }
                 }} /></label>
               </form>}
-              {marketStatus.notice && candles.length > 0 && <div className="market-banner" role="status">{usCash ? marketStatus.notice : `${marketStatus.notice} Switch venue to try another feed.`}</div>}
+              {marketStatus.notice && candles.length > 0 && !usCash && <div className="market-banner" role="status">{`${marketStatus.notice} Switch venue to try another feed.`}</div>}
               {((showCvdPane && !cvdModel.available) || (showOiPane && !oiModel.available) || (showLargeOrderSr && largeOrderNotice) || (showLargeTrades && largeTradeNotice)) && (
                 <div className="pane-empty-notice" role="status">
                   {[
@@ -1977,6 +2019,7 @@ export function TradingWorkspace() {
                 minWidth={220}
                 maxRatio={0.55}
                 onWidth={setMainGexWidth}
+                onClose={() => commitUserFeatures({ ...readClientUserFeatures(), gex: false })}
                 session={gexSession}
               />
             ) : null}

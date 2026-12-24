@@ -6,6 +6,9 @@ import {
   commitTap,
   defaultCrosshair,
   moveCrosshairBy,
+  shouldActivateToolOnPointerUp,
+  shouldIgnoreToolClick,
+  TOOL_CLICK_SUPPRESS_MS,
 } from "../lib/mobile/placement.ts";
 
 const pane = { left: 0, top: 0, width: 300, height: 400 };
@@ -124,6 +127,17 @@ test("two taps 50 ms apart both count and an outside tap does not commit", () =>
   assert.equal(outside.committed, false);
   assert.equal(outside.drawings.length, 0);
   assert.equal(outside.placement.mode, "armed");
+});
+
+test("a touch tap on a drawing tool activates on pointerup and swallows the optional click", () => {
+  assert.equal(shouldActivateToolOnPointerUp({ pointerType: "touch", movedPx: 0 }), true);
+  assert.equal(shouldActivateToolOnPointerUp({ pointerType: "pen", movedPx: 3 }), true);
+  assert.equal(shouldActivateToolOnPointerUp({ pointerType: "mouse", movedPx: 0 }), false);
+  assert.equal(shouldActivateToolOnPointerUp({ pointerType: "touch", movedPx: 12 }), false);
+  const releasedAt = 1_000;
+  assert.equal(shouldIgnoreToolClick(releasedAt + 20, releasedAt + TOOL_CLICK_SUPPRESS_MS), true);
+  assert.equal(shouldIgnoreToolClick(releasedAt + TOOL_CLICK_SUPPRESS_MS, releasedAt + TOOL_CLICK_SUPPRESS_MS), false);
+  assert.equal(shouldIgnoreToolClick(releasedAt + 20, 0), false);
 });
 
 test("the crosshair tool never commits a drawing", () => {
