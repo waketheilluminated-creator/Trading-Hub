@@ -48,21 +48,21 @@ export function GexCandles({
     const chart = createChart(host, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#000000" },
-        textColor: "#8C8C8C",
+        background: { type: ColorType.Solid, color: "#0B0E11" },
+        textColor: "#848E9C",
         fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif',
         fontSize: 11,
       },
-      grid: { vertLines: { color: "#222222" }, horzLines: { color: "#222222" } },
-      rightPriceScale: { borderColor: "#303030", scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { borderColor: "#303030", timeVisible: true, secondsVisible: false },
+      grid: { vertLines: { color: "rgba(255,255,255,0.035)" }, horzLines: { color: "rgba(255,255,255,0.035)" } },
+      rightPriceScale: { borderColor: "rgba(255,255,255,0.06)", scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: { borderColor: "rgba(255,255,255,0.06)", timeVisible: true, secondsVisible: false },
       crosshair: { mode: CrosshairMode.Normal },
     });
     const series = chart.addSeries(CandlestickSeries, {
-      upColor: "#089981",
-      downColor: "#F23645",
-      wickUpColor: "#089981",
-      wickDownColor: "#F23645",
+      upColor: "#0ECB81",
+      downColor: "#F6465D",
+      wickUpColor: "#0ECB81",
+      wickDownColor: "#F6465D",
       borderVisible: false,
     });
     chartRef.current = chart;
@@ -127,11 +127,11 @@ export function GexCandles({
         title,
       }));
     };
-    add(levels.spot, "#2962FF", levels.spot != null ? `Spot ${levels.spot.toFixed(2)}` : "Spot", false);
-    add(levels.callWall, "#089981", levels.callWall != null ? `CW ${levels.callWall}` : "CW", true);
-    add(levels.putWall, "#F23645", levels.putWall != null ? `PW ${levels.putWall}` : "PW", true);
-    add(levels.gammaFlip, "#FF9800", levels.gammaFlip != null ? `Flip ${levels.gammaFlip.toFixed(2)}` : "Flip", true);
-    add(levels.pinStrike, "#9C27B0", levels.pinStrike != null ? `Pin ${levels.pinStrike}` : "Pin", true);
+    add(levels.spot, "#848E9C", levels.spot != null ? `Spot ${levels.spot.toFixed(2)}` : "Spot", false);
+    add(levels.callWall, "#0ECB81", levels.callWall != null ? `CW ${levels.callWall}` : "CW", true);
+    add(levels.putWall, "#F6465D", levels.putWall != null ? `PW ${levels.putWall}` : "PW", true);
+    add(levels.gammaFlip, "#848E9C", levels.gammaFlip != null ? `Flip ${levels.gammaFlip.toFixed(2)}` : "Flip", true);
+    add(levels.pinStrike, "#5E6673", levels.pinStrike != null ? `Pin ${levels.pinStrike}` : "Pin", true);
   }, [levels]);
 
   return <div className="gex-kline" data-gex-kline="true" ref={hostRef} aria-label="US equity candlestick chart" />;

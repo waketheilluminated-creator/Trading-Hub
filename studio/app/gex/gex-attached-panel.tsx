@@ -33,6 +33,7 @@ export function GexAttachedPanel({
   minWidth,
   maxRatio,
   onWidth,
+  onClose,
   session,
 }: {
   width: number;
@@ -42,6 +43,7 @@ export function GexAttachedPanel({
   minWidth: number;
   maxRatio: number;
   onWidth: (width: number) => void;
+  onClose?: () => void;
   session: {
     symbol: string;
     chartLabel: string;
@@ -125,6 +127,11 @@ export function GexAttachedPanel({
         aria-valuenow={width}
       />
       <aside className="gex-rail" data-gex-panel="true" data-main-gex-panel="true" style={{ width, flexBasis: width }} aria-label="Attached GEX panel">
+        <div className="gex-panel-header" data-gex-panel-header="true">
+          <strong>GEX</strong>
+          {session.supported ? <GexNetPill bucket={bucket} /> : null}
+          {onClose ? <button type="button" className="gex-panel-close" aria-label="Close GEX panel" title="Close GEX panel" onClick={onClose}>×</button> : null}
+        </div>
         {!session.supported ? (
           <p className="gex-unsupported" data-gex-empty="true">No GEX data for {session.chartLabel}</p>
         ) : (
@@ -160,7 +167,6 @@ export function GexAttachedPanel({
                   ))}
                 </select>
               </label>
-              <GexNetPill bucket={bucket} />
             </div>
             {replay ? (
               <div className="gex-replay-banner" data-gex-replay="true">
@@ -202,7 +208,7 @@ export function GexAttachedPanel({
                         <tr key={row.strike} className={nearestStrike === row.strike ? "is-spot" : ""}>
                           <td>{formatStrike(row.strike)}</td>
                           <td>{formatGexUsd(row.netGex)}</td>
-                          <td><span className="gex-inline"><b style={{ width: `${(Math.abs(row.netGex) / maxNet) * 50}%`, marginLeft: row.netGex >= 0 ? "50%" : `${50 - (Math.abs(row.netGex) / maxNet) * 50}%`, background: row.netGex >= 0 ? "#089981" : "#F23645" }} /></span></td>
+                          <td><span className="gex-inline"><b style={{ width: `${(Math.abs(row.netGex) / maxNet) * 50}%`, marginLeft: row.netGex >= 0 ? "50%" : `${50 - (Math.abs(row.netGex) / maxNet) * 50}%`, background: row.netGex >= 0 ? "#0ECB81" : "#F6465D" }} /></span></td>
                           <td>{formatOi(row.callOi)}</td>
                           <td>{formatOi(row.putOi)}</td>
                         </tr>

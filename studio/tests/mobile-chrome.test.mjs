@@ -49,9 +49,9 @@ test("mobile theme follows prefers-color-scheme and recolors the chart", () => {
   assert.equal(mobileThemeFromScheme(true), "light");
   assert.equal(mobileThemeFromScheme(false), "dark");
   assert.equal(chartThemeOptions("light").layout.background.color, "#ffffff");
-  assert.equal(chartThemeOptions("dark").layout.background.color, "#0b1017");
+  assert.equal(chartThemeOptions("dark").layout.background.color, "#0B0E11");
   assert.equal(chartThemeOptions("light").layout.textColor, "#434651");
-  assert.equal(chartThemeOptions("dark").grid.vertLines.color, "#17202b");
+  assert.equal(chartThemeOptions("dark").grid.vertLines.color, "rgba(255,255,255,0.035)");
   assert.match(MOBILE_THEME_BOOTSTRAP, /prefers-color-scheme: light/);
   assert.match(MOBILE_THEME_BOOTSTRAP, /theme-light/);
   assert.doesNotMatch(MOBILE_THEME_BOOTSTRAP, /localStorage/);
