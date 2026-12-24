@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type Pointer
 import type { GexBucket, GexBucketId, GexPayload } from "@/lib/gex/calc.ts";
 import { formatEtDateTime, formatEtStamp, formatGexUsd, formatOi, formatSpot, formatStrike } from "@/lib/gex/format.ts";
 import type { PriceToY } from "./gex-candles";
-import { GexCurve, GexLadder, type GexLadderMode } from "./gex-chart";
+import { GexCurve, GexExpiryChart, GexLadder, GexNetPill, type GexLadderMode } from "./gex-chart";
 
 const PRESETS = ["SPX", "SPY", "QQQ", "NVDA", "TSLA"] as const;
 const EXPIRIES: Array<{ id: GexBucketId; label: string }> = [
@@ -164,10 +164,13 @@ export function GexAttachedPanel({
             <input aria-label="GEX ticker" className="gex-ticker-input" value={draft} maxLength={6} onChange={(event) => setDraft(event.target.value.toUpperCase())} />
           </form>
         </div>
-        <div className="gex-seg gex-attach-expiry" role="tablist" aria-label="Expiry filter">
-          {EXPIRIES.map((item) => (
-            <button key={item.id} type="button" role="tab" aria-selected={expiry === item.id} className={expiry === item.id ? "is-active" : ""} onClick={() => applyExpiry(item.id)}>{item.label}</button>
-          ))}
+        <div className="gex-attach-controls">
+          <div className="gex-seg gex-attach-expiry" role="tablist" aria-label="Expiry filter">
+            {EXPIRIES.map((item) => (
+              <button key={item.id} type="button" role="tab" aria-selected={expiry === item.id} className={expiry === item.id ? "is-active" : ""} onClick={() => applyExpiry(item.id)}>{item.label}</button>
+            ))}
+          </div>
+          <GexNetPill bucket={bucket} />
         </div>
         {replay ? (
           <div className="gex-replay-banner" data-gex-replay="true">
@@ -222,13 +225,7 @@ export function GexAttachedPanel({
         {tab === "expiry" && bucket ? (
           <div className="gex-expiry">
             <p className="gex-expiry-note">{(bucket.byExpiry[0]?.sharePct ?? 0).toFixed(1)}% of gross gamma expiring in front expiry</p>
-            {bucket.byExpiry.map((row) => (
-              <div key={row.expiry} className="gex-expiry-row">
-                <span>{row.expiry}</span><span>{row.dte}D</span><span>{formatGexUsd(row.netGex)}</span>
-                <span className="gex-expiry-bar"><b style={{ width: `${row.sharePct}%`, background: row.netGex >= 0 ? "#089981" : "#F23645" }} /></span>
-                <span>{row.sharePct.toFixed(1)}%</span>
-              </div>
-            ))}
+            <GexExpiryChart bucket={bucket} />
           </div>
         ) : null}
         {tab === "curve" && bucket ? <GexCurve bucket={bucket} /> : null}

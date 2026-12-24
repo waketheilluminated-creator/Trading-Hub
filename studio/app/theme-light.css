@@ -1101,42 +1101,21 @@ html.theme-light .gex-replay-banner button {
     color: #fbfbfb;
     background: #191919
 }
-html.theme-light .gex-kpi-dock {
-    background: #fbfbfb;
-    border-bottom: 1px solid #e6e6e6
-}
-html.theme-light .gex-kpi {
-    background: #f3f3f3;
-    border: 1px solid #e6e6e6
-}
-html.theme-light .gex-kpi span {
-    color: #515151
-}
-html.theme-light .gex-kpi strong {
-    color: #393939
-}
-html.theme-light .gex-kpi em {
-    color: #515151
-}
-html.theme-light .gex-kpi-resizer:hover .gex-kpi-grip, html.theme-light .gex-kpi-resizer:active .gex-kpi-grip {
-    background: #515151
-}
-html.theme-light .gex-kpi em.is-pos, html.theme-light .gex-kpi strong.is-pos, html.theme-light .gex-tag.is-pos {
+html.theme-light .gex-tag.is-pos {
     color: #089981
 }
-html.theme-light .gex-kpi em.is-neg, html.theme-light .gex-kpi strong.is-neg, html.theme-light .gex-tag.is-neg {
+html.theme-light .gex-tag.is-neg {
     color: #dc0e1f
 }
-html.theme-light .gex-kpi strong.is-flip {
-    color: #eb8c00
-}
-html.theme-light .gex-kpi strong.is-pin, html.theme-light .gex-tag.is-pin {
+html.theme-light .gex-tag.is-pin {
     color: #9c27b0
 }
-html.theme-light .gex-kpi em.is-pos {
+html.theme-light .gex-net-pill.is-pos {
+    color: #089981;
     background: rgba(8, 153, 129, 0.15)
 }
-html.theme-light .gex-kpi em.is-neg {
+html.theme-light .gex-net-pill.is-neg {
+    color: #dc0e1f;
     background: rgba(220, 14, 31, 0.15)
 }
 html.theme-light .gex-layout {

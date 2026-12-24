@@ -47,12 +47,15 @@ test.describe("desktop GEX classic attached layout", () => {
 
   test("renders K-line chart beside an equal-height attached GEX ladder", async ({ page }) => {
     await page.goto("/gex?symbol=SPX&exp=all");
-    await expect(page.locator("[data-gex-kpi-panel='true']")).toBeVisible();
-    await expect(page.getByLabel("GEX key levels")).toBeVisible();
+    await expect(page.locator("[data-gex-kpi-panel='true']")).toHaveCount(0);
     await expect(page.locator("[data-gex-kline='true']")).toBeVisible();
     await expect(page.locator(".tv-lightweight-charts")).toBeVisible();
     await expect(page.locator("[data-gex-panel='true']")).toBeVisible();
     await expect(page.locator("[data-gex-chart='net']")).toBeVisible();
+    await expect(page.locator("[data-gex-net-pill='true']")).toContainText("Net +$1.99B · +γ");
+    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-levels", "spot,cw,pw,flip,pin");
+    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-x", "true");
+    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-y", "true");
     await expect(page.getByRole("tab", { name: "Ladder" })).toBeVisible();
     const kline = await page.locator("[data-gex-kline='true']").boundingBox();
     const panel = await page.locator("[data-gex-panel='true']").boundingBox();
@@ -78,8 +81,11 @@ test.describe("desktop GEX classic attached layout", () => {
     expect((after?.width ?? 0) > (before?.width ?? 0) + 40).toBeTruthy();
     await page.getByRole("tab", { name: "Expiry" }).click();
     await expect(page.getByText("% of gross gamma expiring in front expiry")).toBeVisible();
+    await expect(page.locator("[data-gex-chart='expiry']")).toHaveAttribute("data-gex-axis-x", "true");
     await page.getByRole("tab", { name: "Curve" }).click();
     await expect(page.locator("[data-gex-chart='curve']")).toBeVisible();
+    await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-axis-x", "true");
+    await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-axis-y", "true");
     await page.screenshot({ path: path.join(ARTIFACTS, "gex-resized-expiry.png") });
   });
 
@@ -93,27 +99,5 @@ test.describe("desktop GEX classic attached layout", () => {
     await page.screenshot({ path: path.join(ARTIFACTS, "gex-snapshot-replay.png") });
     await page.getByRole("button", { name: "Back to Live" }).click();
     await expect(page.locator("[data-gex-replay='true']")).toHaveCount(0);
-  });
-
-  test("vertical KPI resize switches compact and expanded layouts", async ({ page }) => {
-    await page.goto("/gex?symbol=SPX&exp=all");
-    const kpi = page.locator("[data-gex-kpi-panel='true']");
-    await expect(kpi).toBeVisible();
-    await expect(kpi).toHaveAttribute("data-gex-kpi-compact", "false");
-    const handle = page.locator("[data-gex-kpi-resizer='true']");
-    const handleBox = await handle.boundingBox();
-    await page.mouse.move((handleBox?.x ?? 0) + 80, (handleBox?.y ?? 0) + 4);
-    await page.mouse.down();
-    await page.mouse.move((handleBox?.x ?? 0) + 80, (handleBox?.y ?? 0) - 40, { steps: 6 });
-    await page.mouse.up();
-    await expect(kpi).toHaveAttribute("data-gex-kpi-compact", "true");
-    const compact = await kpi.boundingBox();
-    expect((compact?.height ?? 0) < 62).toBeTruthy();
-    const kline = await page.locator("[data-gex-kline='true']").boundingBox();
-    const panel = await page.locator("[data-gex-panel='true']").boundingBox();
-    expect(Math.abs((kline?.height ?? 0) - (panel?.height ?? 0))).toBeLessThan(8);
-    await page.screenshot({ path: path.join(ARTIFACTS, "gex-page-top-resized.png") });
-    await handle.dblclick();
-    await expect(kpi).toHaveAttribute("data-gex-kpi-compact", "false");
   });
 });

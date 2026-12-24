@@ -21,6 +21,7 @@ type Levels = {
   callWall: number | null;
   putWall: number | null;
   gammaFlip: number | null;
+  pinStrike: number | null;
 };
 
 export function GexCandles({
@@ -122,14 +123,15 @@ export function GexCandles({
         color,
         lineWidth: 1,
         lineStyle: dashed ? LineStyle.Dashed : LineStyle.Solid,
-        axisLabelVisible: true,
+        axisLabelVisible: false,
         title,
       }));
     };
-    add(levels.spot, "#2962FF", "Spot", false);
-    add(levels.callWall, "#089981", "CW", true);
-    add(levels.putWall, "#F23645", "PW", true);
-    add(levels.gammaFlip, "#FF9800", "Flip", true);
+    add(levels.spot, "#2962FF", levels.spot != null ? `Spot ${levels.spot.toFixed(2)}` : "Spot", false);
+    add(levels.callWall, "#089981", levels.callWall != null ? `CW ${levels.callWall}` : "CW", true);
+    add(levels.putWall, "#F23645", levels.putWall != null ? `PW ${levels.putWall}` : "PW", true);
+    add(levels.gammaFlip, "#FF9800", levels.gammaFlip != null ? `Flip ${levels.gammaFlip.toFixed(2)}` : "Flip", true);
+    add(levels.pinStrike, "#9C27B0", levels.pinStrike != null ? `Pin ${levels.pinStrike}` : "Pin", true);
   }, [levels]);
 
   return <div className="gex-kline" data-gex-kline="true" ref={hostRef} aria-label="US equity candlestick chart" />;

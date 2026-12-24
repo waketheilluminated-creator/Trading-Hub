@@ -6,8 +6,7 @@ import type { GexBucket, GexBucketId, GexPayload } from "@/lib/gex/calc.ts";
 import type { GexCandle, GexCandleInterval } from "@/lib/gex/candles.ts";
 import { formatEtDateTime, formatEtStamp, formatGexUsd, formatOi, formatSpot, formatStrike } from "@/lib/gex/format.ts";
 import { GexCandles, type PriceToY } from "./gex-candles";
-import { GexCurve, GexLadder, type GexLadderMode } from "./gex-chart";
-import { GexKpiPanel } from "./gex-kpi-panel";
+import { GexCurve, GexExpiryChart, GexLadder, GexNetPill, type GexLadderMode } from "./gex-chart";
 
 const PRESETS = ["SPX", "SPY", "QQQ", "NVDA", "TSLA", "AAPL", "META", "AMD"] as const;
 const EXPIRIES: Array<{ id: GexBucketId; label: string }> = [
@@ -313,8 +312,6 @@ export function GexView() {
         </div>
       ) : null}
 
-      <GexKpiPanel bucket={bucket} sourceAsof={payload?.sourceAsof ?? null} />
-
       {error ? <p className="gex-error" role="alert">{error}</p> : null}
       {loading && !payload ? <p className="gex-empty">Loading delayed chain…</p> : null}
 
@@ -327,6 +324,7 @@ export function GexView() {
               callWall: bucket?.callWall ?? null,
               putWall: bucket?.putWall ?? null,
               gammaFlip: bucket?.gammaFlip ?? null,
+              pinStrike: bucket?.pinStrike ?? null,
             }}
             onScale={onScale}
           />
@@ -357,6 +355,7 @@ export function GexView() {
             ] as const).map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "is-active" : ""} onClick={() => setTab(id)}>{label}</button>
             ))}
+            <GexNetPill bucket={bucket} />
             <button type="button" className="gex-collapse" aria-label={collapsed ? "Expand GEX panel" : "Collapse GEX panel"} onClick={() => setCollapsed((value) => !value)}>{collapsed ? "⟨" : "⟩"}</button>
           </div>
 
@@ -403,18 +402,7 @@ export function GexView() {
           {tab === "expiry" && bucket ? (
             <div className="gex-expiry">
               <p className="gex-expiry-note">{frontShare.toFixed(1)}% of gross gamma expiring in front expiry</p>
-              {bucket.byExpiry.map((row) => {
-                const maxGross = Math.max(1, ...bucket.byExpiry.map((item) => item.grossGex));
-                return (
-                  <div key={row.expiry} className="gex-expiry-row">
-                    <span>{row.expiry}</span>
-                    <span>{row.dte}D</span>
-                    <span>{formatGexUsd(row.netGex)}</span>
-                    <span className="gex-expiry-bar"><b style={{ width: `${(row.grossGex / maxGross) * 100}%`, background: row.netGex >= 0 ? "#089981" : "#F23645" }} /></span>
-                    <span>{row.sharePct.toFixed(1)}%</span>
-                  </div>
-                );
-              })}
+              <GexExpiryChart bucket={bucket} />
             </div>
           ) : null}
 
