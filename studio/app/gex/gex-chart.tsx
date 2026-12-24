@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { GexBucket, GexStrikeRow } from "@/lib/gex/calc.ts";
-import { formatAxisGex, netRegimeLabel, niceAxisTicks, stackLevelLabels } from "@/lib/gex/chart-layout.ts";
+import { formatAxisGex, netRegimeLabel, niceAxisTicks, placeCurveVlineLabels, stackLevelLabels } from "@/lib/gex/chart-layout.ts";
 import { formatGexUsd, formatIv, formatOi, formatStrike } from "@/lib/gex/format.ts";
 import type { PriceToY } from "./gex-candles";
 
@@ -321,7 +321,7 @@ export function GexCurve({ bucket }: { bucket: GexBucket }) {
       ctx.fillRect(0, 0, width, height);
       const curve = bucket.cumulativeCurve;
       if (curve.length < 2) return;
-      const pad = { top: 18, right: 14, bottom: 28, left: 58 };
+      const pad = { top: 28, right: 14, bottom: 28, left: 58 };
       const plotW = width - pad.left - pad.right;
       const plotH = height - pad.top - pad.bottom;
       const xs = curve.map((point) => point.price);
@@ -382,20 +382,33 @@ export function GexCurve({ bucket }: { bucket: GexBucket }) {
       ctx.strokeStyle = "#B8B8B8";
       ctx.lineWidth = 1.5;
       ctx.stroke();
-      const vline = (price: number, color: string, label: string) => {
-        const x = xOf(price);
-        ctx.strokeStyle = color;
+      const markers = [
+        { id: "spot", price: bucket.spot, color: "#2962FF", text: "Spot" },
+        ...(bucket.gammaFlip != null ? [{ id: "flip", price: bucket.gammaFlip, color: "#FF9800", text: "Flip" }] : []),
+      ];
+      for (const marker of markers) {
+        const x = xOf(marker.price);
+        ctx.strokeStyle = marker.color;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(x, pad.top);
         ctx.lineTo(x, pad.top + plotH);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = color;
-        ctx.fillText(label, x + 4, pad.top + 10);
-      };
-      vline(bucket.spot, "#2962FF", "Spot");
-      if (bucket.gammaFlip != null) vline(bucket.gammaFlip, "#FF9800", "Flip");
+      }
+      const placed = placeCurveVlineLabels(
+        markers.map((marker) => ({ id: marker.id, x: xOf(marker.price), text: marker.text })),
+        { minGap: 40, baseY: 12, stagger: 12 },
+      );
+      ctx.font = "11px -apple-system, BlinkMacSystemFont, Trebuchet MS, sans-serif";
+      for (const label of placed) {
+        const marker = markers.find((item) => item.id === label.id);
+        ctx.fillStyle = marker?.color ?? COLORS.ink;
+        ctx.textAlign = label.align;
+        ctx.fillText(label.text, label.align === "right" ? label.x - 4 : label.x + 4, label.y);
+      }
+      ctx.textAlign = "left";
+      wrap.dataset.gexCurveLabels = placed.map((label) => `${label.id}:${label.align}:${Math.round(label.y)}`).join(",");
       wrap.dataset.gexAxisX = "true";
       wrap.dataset.gexAxisY = "true";
     };

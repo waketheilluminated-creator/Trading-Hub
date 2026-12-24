@@ -4,6 +4,7 @@ import {
   formatAxisGex,
   netRegimeLabel,
   niceAxisTicks,
+  placeCurveVlineLabels,
   stackLevelLabels,
 } from "../lib/gex/chart-layout.ts";
 
@@ -39,4 +40,22 @@ test("formats GEX axis ticks and Net regime pill text", () => {
   assert.deepEqual(niceAxisTicks(-500_000_000, 500_000_000, 5), [-500_000_000, -250_000_000, 0, 250_000_000, 500_000_000]);
   assert.equal(netRegimeLabel(2_270_000_000, "positive"), "Net +$2.27B · +γ");
   assert.equal(netRegimeLabel(-1_100_000_000, "negative"), "Net -$1.10B · -γ");
+});
+
+test("places nearby Curve Spot and Flip labels on opposite anchors", () => {
+  const far = placeCurveVlineLabels([
+    { id: "spot", x: 80, text: "Spot" },
+    { id: "flip", x: 180, text: "Flip" },
+  ], { minGap: 40, baseY: 10, stagger: 12 });
+  assert.equal(far.find((item) => item.id === "spot")?.align, "left");
+  assert.equal(far.find((item) => item.id === "flip")?.align, "left");
+  const close = placeCurveVlineLabels([
+    { id: "spot", x: 120, text: "Spot" },
+    { id: "flip", x: 128, text: "Flip" },
+  ], { minGap: 40, baseY: 10, stagger: 12 });
+  const left = close.find((item) => item.x === 120);
+  const right = close.find((item) => item.x === 128);
+  assert.equal(left?.align, "right");
+  assert.equal(right?.align, "left");
+  assert.notEqual(left?.y, right?.y);
 });

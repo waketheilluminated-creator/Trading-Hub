@@ -355,20 +355,21 @@ export function GexView() {
             ] as const).map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "is-active" : ""} onClick={() => setTab(id)}>{label}</button>
             ))}
-            <GexNetPill bucket={bucket} />
             <button type="button" className="gex-collapse" aria-label={collapsed ? "Expand GEX panel" : "Collapse GEX panel"} onClick={() => setCollapsed((value) => !value)}>{collapsed ? "⟨" : "⟩"}</button>
           </div>
 
-          {tab === "ladder" && bucket ? (
-            <>
-              <div className="gex-toolbar">
-                <div className="gex-seg" role="tablist" aria-label="Ladder mode">
-                  <button type="button" className={ladderMode === "net" ? "is-active" : ""} onClick={() => setLadderMode("net")}>Net</button>
-                  <button type="button" className={ladderMode === "split" ? "is-active" : ""} onClick={() => setLadderMode("split")}>Call/Put Split</button>
-                </div>
+          <div className="gex-toolbar">
+            {tab === "ladder" ? (
+              <div className="gex-seg" role="tablist" aria-label="Ladder mode">
+                <button type="button" className={ladderMode === "net" ? "is-active" : ""} onClick={() => setLadderMode("net")}>Net</button>
+                <button type="button" className={ladderMode === "split" ? "is-active" : ""} onClick={() => setLadderMode("split")}>Call/Put Split</button>
               </div>
-              <GexLadder bucket={bucket} mode={ladderMode} highlightStrike={hoverStrike} priceToY={alignedPriceToY} scaleTick={scaleTick} onHoverStrike={setHoverStrike} />
-            </>
+            ) : null}
+            <GexNetPill bucket={bucket} />
+          </div>
+
+          {tab === "ladder" && bucket ? (
+            <GexLadder bucket={bucket} mode={ladderMode} highlightStrike={hoverStrike} priceToY={alignedPriceToY} scaleTick={scaleTick} onHoverStrike={setHoverStrike} />
           ) : null}
 
           {tab === "strikes" ? (

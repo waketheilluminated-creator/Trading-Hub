@@ -43,6 +43,32 @@ export function niceAxisTicks(min: number, max: number, count: number): number[]
   return ticks.sort((a, b) => a - b);
 }
 
+export type CurveVlineLabel = {
+  id: string;
+  x: number;
+  text: string;
+};
+
+export type PlacedCurveVlineLabel = CurveVlineLabel & {
+  align: "left" | "right";
+  y: number;
+};
+
+export function placeCurveVlineLabels(
+  labels: CurveVlineLabel[],
+  options: { minGap: number; baseY: number; stagger: number },
+): PlacedCurveVlineLabel[] {
+  const sorted = [...labels].sort((a, b) => a.x - b.x);
+  if (sorted.length < 2 || Math.abs(sorted[1].x - sorted[0].x) >= options.minGap) {
+    return sorted.map((item) => ({ ...item, align: "left", y: options.baseY }));
+  }
+  return [
+    { ...sorted[0], align: "right", y: options.baseY },
+    { ...sorted[1], align: "left", y: options.baseY + options.stagger },
+    ...sorted.slice(2).map((item) => ({ ...item, align: "left" as const, y: options.baseY })),
+  ];
+}
+
 export function stackLevelLabels(
   labels: LevelLabel[],
   bounds: { minGap: number; minY: number; maxY: number },

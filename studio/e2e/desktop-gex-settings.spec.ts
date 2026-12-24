@@ -43,28 +43,34 @@ test.describe("desktop settings GEX attach", () => {
     await expect(page.getByText("GEX (Gamma Exposure)")).toBeVisible();
     await expect(page.locator("[data-gex-kpi-panel='true']")).toHaveCount(0);
     let gexFetches = 0;
+    const gexSymbols: string[] = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
-      if (url.pathname === "/api/gex") gexFetches += 1;
+      if (url.pathname === "/api/gex") {
+        gexFetches += 1;
+        gexSymbols.push((url.searchParams.get("symbol") || "").toUpperCase());
+      }
     });
     await page.getByLabel("GEX (Gamma Exposure)").check();
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
     const panel = page.locator("[data-main-gex-panel='true']");
     await expect(panel).toBeVisible();
     await expect(page.locator("[data-gex-kpi-panel='true']")).toHaveCount(0);
-    await expect(panel.locator("[data-gex-net-pill='true']")).toContainText("Net +$1.99B · +γ");
-    await panel.getByRole("tab", { name: "30D" }).click();
-    await expect(panel.locator("[data-gex-net-pill='true']")).toContainText("Net +$1.91B · +γ");
-    expect(gexFetches).toBe(1);
-    await expect(page.locator("[data-gex-chart='net']")).toBeVisible();
-    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-levels", "spot,cw,pw,flip,pin");
-    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-x", "true");
-    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-y", "true");
+    await expect(panel.getByRole("button", { name: "SPX" })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "SPY" })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "QQQ" })).toHaveCount(0);
+    await expect(panel.getByLabel("GEX ticker")).toHaveCount(0);
+    await expect(panel.locator("[data-gex-empty='true']")).toHaveText("No GEX data for BTC/USDT");
+    await expect(panel.locator("[data-gex-net-pill='true']")).toHaveCount(0);
+    await expect(panel.getByText("SPX")).toHaveCount(0);
+    expect(gexFetches).toBe(0);
+    expect(gexSymbols).not.toContain("SPX");
+    await expect(page.locator("[data-gex-chart='net']")).toHaveCount(0);
     const chart = await page.locator('[data-panel-id="chart"] .chart-stage').boundingBox();
     const attached = await panel.boundingBox();
     expect(chart && attached).toBeTruthy();
     expect(Math.abs((chart?.height ?? 0) - (attached?.height ?? 0))).toBeLessThan(24);
-    await page.screenshot({ path: path.join(ARTIFACTS, "gex-main-clean-docked.png") });
+    await page.screenshot({ path: path.join(ARTIFACTS, "gex-main-empty-crypto.png") });
 
     const canvas = page.locator('[data-panel-id="chart"] .chart-canvas');
     await canvas.hover();
@@ -95,5 +101,30 @@ test.describe("desktop settings GEX attach", () => {
     await expect(page.locator("[data-main-gex-panel='true']")).toHaveCount(0);
     await expect(page.locator("[data-gex-kpi-panel='true']")).toHaveCount(0);
     await expect(page.locator('[data-panel-id="chart"] .tv-lightweight-charts')).toBeVisible();
+    await expect.poll(readRange).toBe(rangeBefore);
+  });
+
+  test("supported TradFi chart symbol loads that ticker's GEX", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator('[data-panel-id="chart"]')).toBeVisible();
+    await page.locator("[data-settings-button='true']").click();
+    await page.getByLabel("GEX (Gamma Exposure)").check();
+    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+    await expect(page.locator("[data-gex-empty='true']")).toHaveText("No GEX data for BTC/USDT");
+    const gexSymbols: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/gex") gexSymbols.push((url.searchParams.get("symbol") || "").toUpperCase());
+    });
+    await page.getByRole("button", { name: "Search symbols (Cmd/Ctrl+K)" }).first().click();
+    await page.getByRole("textbox", { name: "Search symbols" }).fill("TSLAUSDT");
+    await page.getByText("TSLAUSDT").first().click();
+    const panel = page.locator("[data-main-gex-panel='true']");
+    await expect(panel.locator("[data-gex-empty='true']")).toHaveCount(0);
+    await expect(panel.locator("[data-gex-net-pill='true']")).toContainText("Net +$1.99B · +γ");
+    await expect(panel.getByRole("button", { name: "SPX" })).toHaveCount(0);
+    await expect(panel.getByLabel("GEX ticker")).toHaveCount(0);
+    expect(gexSymbols).toContain("TSLA");
+    expect(gexSymbols).not.toContain("SPX");
   });
 });

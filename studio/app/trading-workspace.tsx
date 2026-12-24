@@ -387,7 +387,8 @@ export function TradingWorkspace() {
   const userFeatures = useSyncExternalStore(subscribeUserFeatures, readClientUserFeatures, (): UserFeatures => ({ gex: false, newsShortcut: true }));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mainGexWidth, setMainGexWidth] = useState(320);
-  const gexSession = useGexSession(userFeatures.gex);
+  const gexMarket = marketCatalog.find((item) => item.symbol === symbol) ?? null;
+  const gexSession = useGexSession(userFeatures.gex, symbol, gexMarket);
   const chartOpen = openPanelIds.includes("chart");
   const keyLevelsPanelOpen = openPanelIds.includes("key-levels");
   const largeOrdersPanelOpen = openPanelIds.includes("large-orders");
@@ -1900,6 +1901,7 @@ export function TradingWorkspace() {
             </div>
             {userFeatures.gex ? (
               <GexAttachedPanel
+                key={gexSession.symbol || gexSession.chartLabel}
                 width={mainGexWidth}
                 chartSpot={last?.close ?? null}
                 priceToY={(price) => {

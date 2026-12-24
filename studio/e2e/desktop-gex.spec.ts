@@ -52,7 +52,12 @@ test.describe("desktop GEX classic attached layout", () => {
     await expect(page.locator(".tv-lightweight-charts")).toBeVisible();
     await expect(page.locator("[data-gex-panel='true']")).toBeVisible();
     await expect(page.locator("[data-gex-chart='net']")).toBeVisible();
-    await expect(page.locator("[data-gex-net-pill='true']")).toContainText("Net +$1.99B · +γ");
+    const netPill = page.locator("[data-gex-net-pill='true']");
+    await expect(netPill).toContainText("Net +$1.99B · +γ");
+    const panelBox = await page.locator("[data-gex-panel='true']").boundingBox();
+    const pillBox = await netPill.boundingBox();
+    expect(panelBox && pillBox).toBeTruthy();
+    expect((pillBox?.x ?? 0) + (pillBox?.width ?? 0)).toBeLessThanOrEqual((panelBox?.x ?? 0) + (panelBox?.width ?? 0) - 2);
     await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-levels", "spot,cw,pw,flip,pin");
     await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-x", "true");
     await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-y", "true");
@@ -86,6 +91,7 @@ test.describe("desktop GEX classic attached layout", () => {
     await expect(page.locator("[data-gex-chart='curve']")).toBeVisible();
     await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-axis-x", "true");
     await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-axis-y", "true");
+    await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-curve-labels", /spot:.+flip:.+|flip:.+spot:.+/);
     await page.screenshot({ path: path.join(ARTIFACTS, "gex-resized-expiry.png") });
   });
 

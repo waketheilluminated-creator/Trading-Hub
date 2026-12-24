@@ -142,7 +142,7 @@ export async function loadChartHistory(
   throw Object.assign(new Error(joinFailureMessage(failures)), { failures, blocked: failures.some((failure) => failure.blocked), venue: preferred, status: preferredFailure?.status ?? 0 });
 }
 
-export type CatalogMarket = { venue: MarketVenue; symbol: string; base: string; quote: string; kind?: string };
+export type CatalogMarket = { venue: MarketVenue; symbol: string; base: string; quote: string; kind?: string; underlying?: string };
 
 export async function loadMarketCatalog(
   preferred: MarketVenue,

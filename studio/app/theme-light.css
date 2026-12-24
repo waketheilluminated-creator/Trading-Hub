@@ -1149,6 +1149,9 @@ html.theme-light .gex-collapse, html.theme-light .gex-expand {
     background: #f3f3f3;
     border: 1px solid #e6e6e6
 }
+html.theme-light .gex-unsupported {
+    color: #515151
+}
 html.theme-light .ws-settings-scrim {
     background: rgba(251, 251, 251, 0.55)
 }
