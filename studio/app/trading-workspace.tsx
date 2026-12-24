@@ -139,6 +139,10 @@ import { ExitReplayIcon, PauseIcon, PlayIcon, ReplayIcon, StepBackIcon, StepForw
 import { REPLAY_EXIT_LABEL, REPLAY_PICK_HINT, REPLAY_TOOLTIP, REPLAY_TOOLTIP_ON, REPLAY_SPEEDS, replayCutoffMs, replayStepFromKey, replayStepMs, stepReplayCursor, sliceReplayCandles, snapReplayStart, type ReplaySpeed, type ReplayState } from "@/lib/replay/replay-state.ts";
 import { REPLAY_OUT_OF_RANGE } from "@/lib/replay/liq-replay.ts";
 import { readWorkspaceSymbolParam, subscribeWorkspaceSymbolParam } from "@/lib/news/chart-symbol.ts";
+import { commitUserFeatures, readClientUserFeatures, subscribeUserFeatures, type UserFeatures } from "@/lib/user-features.ts";
+import { WorkspaceSettingsModal } from "@/components/workspace-settings-modal";
+import { GexAttachedPanel } from "./gex/gex-attached-panel";
+import { useGexSession } from "@/lib/gex/session.ts";
 import { savePineSource, usePineSource } from "./pine-source";
 
 type Candle = CandlestickData<Time> & { volume?: number };
@@ -318,6 +322,8 @@ export function TradingWorkspace() {
   const chartHost = useRef<HTMLDivElement>(null);
   const editorBodyRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const chartRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const restoringChartRangeRef = useRef(false);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const fastSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const slowSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -378,6 +384,11 @@ export function TradingWorkspace() {
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const layoutTree = useSyncExternalStore(subscribeWorkspaceLayout, readClientWorkspaceTree, readServerWorkspaceTree);
   const openPanelIds = collectPanelIds(layoutTree);
+  const userFeatures = useSyncExternalStore(subscribeUserFeatures, readClientUserFeatures, (): UserFeatures => ({ gex: false, newsShortcut: true }));
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mainGexWidth, setMainGexWidth] = useState(320);
+  const gexMarket = marketCatalog.find((item) => item.symbol === symbol) ?? null;
+  const gexSession = useGexSession(userFeatures.gex, symbol, gexMarket);
   const chartOpen = openPanelIds.includes("chart");
   const keyLevelsPanelOpen = openPanelIds.includes("key-levels");
   const largeOrdersPanelOpen = openPanelIds.includes("large-orders");
@@ -806,8 +817,18 @@ export function TradingWorkspace() {
     const detachPriceAxis = chartHost.current ? attachPriceAxisGestures(chartHost.current, chart) : () => {};
     drawingController.attach(chartHost.current);
     drawingPrimitive.setState(drawingsRef.current, drawingController.getSession(), candleTimesRef.current);
+    const publishRange = () => {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (!range || !chartHost.current) return;
+      if (!restoringChartRangeRef.current) chartRangeRef.current = { from: range.from, to: range.to };
+      chartHost.current.dataset.logicalFrom = range.from.toFixed(3);
+      chartHost.current.dataset.logicalTo = range.to.toFixed(3);
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(publishRange);
+    publishRange();
     setChartVersion((value) => value + 1);
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(publishRange);
       detachPriceAxis();
       drawingSaveScheduler.flush();
       drawingController.detach();
@@ -1675,6 +1696,36 @@ export function TradingWorkspace() {
     commitWorkspaceTree(togglePanel(readClientWorkspaceTree(), panelId));
   }, []);
 
+  useEffect(() => {
+    const start = window.setTimeout(() => {
+      try {
+        const stored = Number(window.localStorage.getItem("th-main-gex-width-v1") || "320");
+        if (Number.isFinite(stored)) setMainGexWidth(Math.min(Math.floor(window.innerWidth * 0.55), Math.max(220, stored)));
+      } catch { /* default width stays */ }
+    }, 0);
+    return () => window.clearTimeout(start);
+  }, []);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const range = chartRangeRef.current ?? chart?.timeScale().getVisibleLogicalRange() ?? null;
+    if (!chart || !range) return;
+    restoringChartRangeRef.current = true;
+    const restore = () => chart.timeScale().setVisibleLogicalRange(range);
+    const frame = window.requestAnimationFrame(restore);
+    const timer = window.setTimeout(restore, 40);
+    const unlock = window.setTimeout(() => {
+      restoringChartRangeRef.current = false;
+      chartRangeRef.current = { from: range.from, to: range.to };
+    }, 80);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      window.clearTimeout(unlock);
+      restoringChartRangeRef.current = false;
+    };
+  }, [userFeatures.gex, mainGexWidth]);
+
   const startConsoleResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const move = (pointer: PointerEvent) => {
@@ -1769,6 +1820,7 @@ export function TradingWorkspace() {
               </div>
               <div className="toolbar-cluster"><button className={`chart-replay-button${replay ? " active" : ""}`} data-replay={replay?.phase ?? "off"} aria-pressed={!!replay} aria-label="Bar replay" title={replay ? REPLAY_TOOLTIP_ON : REPLAY_TOOLTIP} onClick={() => setReplay(replay ? null : { phase: "pick", symbol })}><ReplayIcon /></button><button className="chart-alert-button" aria-label="Create alert (Alt+A)" title={replay ? "Alerts are disabled during replay" : "Create alert (Alt+A)"} disabled={!!replay} onClick={() => setShowAlertForm(true)}><span aria-hidden="true">◷</span> Alert</button><span className="toolbar-separator" /><select aria-label="Chart market venue" className="toolbar-venue-select" value={chartVenue} onChange={(event) => { const venue = event.target.value; if (!isMarketVenue(venue)) return; beginMarketLoad(); setChartVenue(venue); }}>{venueOptions()}</select><span className="toolbar-separator" /><span className={`live-dot ${marketStatus.phase === "error" ? "error" : connected ? "online" : marketStatus.phase === "polling" ? "polling" : ""}`} /><span className="live-copy">{marketStatus.phase === "error" ? "Market error" : marketStatus.phase === "live" ? `Live · ${venueLabel(activeVenue)}` : marketStatus.phase === "polling" ? `Polling · ${venueLabel(activeVenue)}` : "Connecting"}</span><span className="toolbar-separator" /><select aria-label="History bars" title="Bars of history to load" className="toolbar-venue-select toolbar-bars-select" value={barCount} onChange={(event) => writeBarCountPref(Number(event.target.value))}>{CHART_BAR_COUNT_OPTIONS.map((count) => <option key={count} value={count}>{count.toLocaleString("en-US")} bars</option>)}</select><button className="time-button" title="Fit all bars and auto-scale price" onClick={() => fitChartView(chartRef.current)}>Fit</button></div>
             </div>
+            <div className="chart-gex-split">
             <div className="chart-region">
               <DrawingToolbar
                 activeTool={activeDrawingTool}
@@ -1846,6 +1898,23 @@ export function TradingWorkspace() {
               {loading && !marketStatus.error && <div className="chart-loading">Loading market data…</div>}
               {marketStatus.error && !candles.length && <div className="chart-loading market-feed-error" role="alert">{marketStatus.error}</div>}
               </div>
+            </div>
+            {userFeatures.gex ? (
+              <GexAttachedPanel
+                key={gexSession.symbol || gexSession.chartLabel}
+                width={mainGexWidth}
+                chartSpot={last?.close ?? null}
+                priceToY={(price) => {
+                  const y = candleSeriesRef.current?.priceToCoordinate(price);
+                  return y == null ? null : y;
+                }}
+                storageKey="th-main-gex-width-v1"
+                minWidth={220}
+                maxRatio={0.55}
+                onWidth={setMainGexWidth}
+                session={gexSession}
+              />
+            ) : null}
             </div>
           </>
         );
@@ -1957,7 +2026,7 @@ export function TradingWorkspace() {
       <header className="topbar">
         <div className="brand"><span className="brand-mark">TH</span><span>Trading Hub</span><small>crypto workspace</small></div>
         <button className="market-switcher" aria-label="Search symbols (Cmd/Ctrl+K)" title="Search symbols (Cmd/Ctrl+K)" onClick={() => setSymbolSearchOpen(true)}><span className="coin-badge">{symbol === "BTCUSDT" ? "₿" : symbol.slice(0, 1)}</span><span className="market-copy"><strong>{symbol.replace("USDT", " / USDT")}</strong><span>Perpetual · {venueLabel(chartVenue)}</span></span><span className="market-chevron">⌄</span></button>
-        <div className="top-actions"><nav className="desk-nav" aria-label="Data pages"><Link prefetch={false} className="desk-link" href="/news" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); window.location.assign("/news"); }}>News</Link><Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link><Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link><Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link><Link prefetch={false} className="desk-link" href="/settings">Settings</Link></nav><button className="ai-button" onClick={() => toggleWorkspacePanel("ai")}><span>✦</span> AI Analyst <em>BYOK</em></button><button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button><LayoutMenu key={layoutMenuNonce} tree={layoutTree} onTogglePanel={toggleWorkspacePanel} onPreset={(name) => commitWorkspacePreset(name)} onReset={() => commitWorkspacePreset("default-desk")} /></div>
+        <div className="top-actions"><nav className="desk-nav" aria-label="Data pages"><Link prefetch={false} className="desk-link" href="/gex" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); window.location.assign("/gex"); }}>GEX</Link>{userFeatures.newsShortcut ? <Link prefetch={false} className="desk-link" href="/news" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); window.location.assign("/news"); }}>News</Link> : null}<Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link><Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link><Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link><button type="button" className="desk-link" data-settings-button="true" onClick={() => setSettingsOpen(true)}>Settings</button></nav><button className="ai-button" onClick={() => toggleWorkspacePanel("ai")}><span>✦</span> AI Analyst <em>BYOK</em></button><button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button><LayoutMenu key={layoutMenuNonce} tree={layoutTree} onTogglePanel={toggleWorkspacePanel} onPreset={(name) => commitWorkspacePreset(name)} onReset={() => commitWorkspacePreset("default-desk")} /></div>
       </header>
 
       <section className="workspace">
@@ -1980,6 +2049,14 @@ export function TradingWorkspace() {
         onSelectMarket={selectMarket}
       />
       <footer className="footer"><div className="status-group"><span className="tiny-dot" /><span>{venueLabel(activeVenue)} public feed</span><span data-bar-count={candles.length}>{candles.length.toLocaleString("en-US")} bars{olderLoading ? " · loading older…" : ""}</span><span>CCXT normalized</span><span>Pine v5 subset</span><span>AI context ready</span></div><span>UTC · Data for analysis only</span></footer>
+      <WorkspaceSettingsModal
+        open={settingsOpen}
+        tree={layoutTree}
+        features={userFeatures}
+        onClose={() => setSettingsOpen(false)}
+        onTogglePanel={toggleWorkspacePanel}
+        onFeatures={commitUserFeatures}
+      />
     </main>
   );
 }

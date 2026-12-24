@@ -1,0 +1,1 @@
+{"configured":true,"snapshots":[{"id":101,"symbol":"SPX","captured_at":"2026-12-24T14:45:00.000Z","slot":"open","source_asof":"2026-12-24 15:59:00","spot":7365.94,"summary":{"netGex":1621821114.481905,"callGex":11795602330.679878,"putGex":-10173781216.197973,"regime":"positive","callWall":7378,"putWall":7378,"gammaFlip":7285.838618768392,"pinStrike":7378}}]}

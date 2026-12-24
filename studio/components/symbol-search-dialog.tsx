@@ -32,6 +32,7 @@ export type SymbolSearchMarket = {
   quote: string;
   venue: MarketVenue;
   kind?: string;
+  underlying?: string;
 };
 
 type SymbolSearchDialogProps = {
