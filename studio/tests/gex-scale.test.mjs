@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  estimateAxisLabelWidth,
   formatAxisGexMagnitude,
   formatExpiryDteLabel,
   gexLogKnee,
   gexMagnitudeTicks,
+  layoutMagnitudeTickLabels,
   mapGexMagnitude,
   parseGexScaleMode,
   thinLinearTicks,
@@ -91,6 +93,40 @@ test("thins linear ticks so labels keep a minimum gap", () => {
     const prevX = ((ticks[i - 1] - 6271) / (8485 - 6271)) * 180;
     const x = ((ticks[i] - 6271) / (8485 - 6271)) * 180;
     assert.ok(x - prevX >= 36 || i === ticks.length - 1, `ticks ${ticks[i - 1]} and ${ticks[i]} collide`);
+  }
+});
+
+function assertNoLabelOverlap(labels, minClearance = 8) {
+  for (let i = 1; i < labels.length; i += 1) {
+    const prev = labels[i - 1];
+    const current = labels[i];
+    assert.ok(
+      current.left >= prev.right + minClearance,
+      `${prev.label} [${prev.left.toFixed(1)}, ${prev.right.toFixed(1)}] overlaps ${current.label} [${current.left.toFixed(1)}, ${current.right.toFixed(1)}]`,
+    );
+  }
+}
+
+test("magnitude tick labels keep 8px clearance for near-decade max values", () => {
+  const maxValues = [115e6, 205.18e6, 1.2e9, 5.12e9];
+  const widths = [160, 200, 260];
+  for (const maxAbs of maxValues) {
+    for (const plotWidth of widths) {
+      for (const mode of ["log", "linear"]) {
+        const ticks = gexMagnitudeTicks(maxAbs, mode, plotWidth);
+        assert.equal(ticks[0], 0);
+        assert.equal(ticks.at(-1), maxAbs);
+        const labels = layoutMagnitudeTickLabels(ticks, maxAbs, mode, 0, plotWidth);
+        assert.equal(labels[0].label, "$0");
+        assert.equal(labels.at(-1).label, formatAxisGexMagnitude(maxAbs));
+        assert.ok(labels[0].left >= -0.01, `${mode} ${maxAbs} $0 starts before plot`);
+        assert.ok(labels.at(-1).right <= plotWidth + 0.01, `${mode} ${maxAbs} max label overflows ${plotWidth}px`);
+        assertNoLabelOverlap(labels);
+        for (const item of labels) {
+          assert.ok(item.right - item.left >= estimateAxisLabelWidth(item.label) - 0.01);
+        }
+      }
+    }
   }
 });
 

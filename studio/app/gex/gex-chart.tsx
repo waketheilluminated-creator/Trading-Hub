@@ -9,7 +9,10 @@ import {
   formatAxisGexMagnitude,
   formatExpiryDteLabel,
   gexMagnitudeTicks,
+  layoutCenteredLabel,
+  layoutMagnitudeTickLabels,
   mapGexMagnitude,
+  serializeTickBoxes,
   thinLinearTicks,
   GEX_SCALE_EVENT,
   GEX_SCALE_STORAGE_KEY,
@@ -148,7 +151,9 @@ export function GexLadder({
         return pad.top + (index / (strikes.length - 1)) * plotH;
       };
 
-      const xTicks = gexMagnitudeTicks(scale, scaleMode, plotW);
+      const widthOf = (label: string) => ctx.measureText(label).width;
+      const xTicks = gexMagnitudeTicks(scale, scaleMode, plotW, widthOf);
+      const tickLabels = layoutMagnitudeTickLabels(xTicks, scale, scaleMode, pad.left, plotW, widthOf);
       ctx.strokeStyle = colors.grid;
       ctx.lineWidth = 1;
       for (const tick of xTicks) {
@@ -198,12 +203,8 @@ export function GexLadder({
 
       ctx.fillStyle = colors.muted;
       ctx.textAlign = "center";
-      for (const tick of xTicks) {
-        const x = zeroX + barWidth(tick, scale, scaleMode, plotW);
-        const label = formatAxisGexMagnitude(tick);
-        const labelW = ctx.measureText(label).width;
-        const clampedX = Math.min(Math.max(x, pad.left + labelW / 2), pad.left + plotW - labelW / 2);
-        ctx.fillText(label, clampedX, height - 8);
+      for (const item of tickLabels) {
+        ctx.fillText(item.label, item.center, height - 8);
       }
       ctx.textAlign = "left";
 
@@ -276,6 +277,7 @@ export function GexLadder({
       wrap.dataset.gexPlotLeft = String(Math.round(pad.left));
       wrap.dataset.gexPlotWidth = String(Math.round(plotW));
       wrap.dataset.gexAxisTicks = xTicks.map((tick) => formatAxisGexMagnitude(tick)).join("|");
+      wrap.dataset.gexTickBoxes = serializeTickBoxes(tickLabels);
       wrap.dataset.gexCanvasBg = colors.bg;
     };
     draw();
@@ -371,7 +373,8 @@ function paintCurve(
   ctx.fillStyle = colors.negFill.replace("0.88", "0.10");
   ctx.fillRect(pad.left, zeroY, plotW, Math.max(0, pad.top + plotH - zeroY));
 
-  const xTicks = thinLinearTicks(niceAxisTicks(minX, maxX, 6), minX, maxX, plotW, 42);
+  const widthOf = (label: string) => ctx.measureText(label).width;
+  const xTicks = thinLinearTicks(niceAxisTicks(minX, maxX, 6), minX, maxX, plotW, 8, formatStrike, widthOf);
   const yTicks = niceAxisTicks(-maxY, maxY, 5);
   ctx.strokeStyle = colors.grid;
   ctx.lineWidth = 1;
@@ -395,11 +398,12 @@ function paintCurve(
     ctx.fillText(formatAxisGex(tick), pad.left - 6, y + 3);
   }
   ctx.textAlign = "center";
-  for (const tick of xTicks) {
-    const label = formatStrike(tick);
-    const labelW = ctx.measureText(label).width;
-    const x = Math.min(Math.max(xOf(tick), pad.left + labelW / 2), pad.left + plotW - labelW / 2);
-    ctx.fillText(label, x, height - 18);
+  const xTickLabels = xTicks.map((tick) => ({
+    ...layoutCenteredLabel(formatStrike(tick), xOf(tick), pad.left, pad.left + plotW, widthOf),
+    tick,
+  }));
+  for (const item of xTickLabels) {
+    ctx.fillText(item.label, item.center, height - 18);
   }
   ctx.fillStyle = colors.muted;
   ctx.fillText("Price", pad.left + plotW / 2, height - 6);
@@ -475,6 +479,8 @@ function paintCurve(
   wrap.dataset.gexAxisYTitle = "Net GEX ($)";
   wrap.dataset.gexXTicks = xTicks.map((tick) => formatStrike(tick)).join("|");
   wrap.dataset.gexYTicks = yTicks.map((tick) => formatAxisGex(tick)).join("|");
+  wrap.dataset.gexTickBoxes = serializeTickBoxes(xTickLabels);
+  wrap.dataset.gexYTickYs = yTicks.map((tick) => yOf(tick).toFixed(1)).join("|");
   wrap.dataset.gexCanvasBg = colors.bg;
 }
 
@@ -582,7 +588,9 @@ export function GexExpiryChart({ bucket, scaleMode }: { bucket: GexBucket; scale
       const plotH = sorted.length * EXPIRY_ROW_H;
       const zeroX = pad.left;
       const scale = maxAbs(sorted.map((row) => row.netGex));
-      const xTicks = gexMagnitudeTicks(scale, scaleMode, plotW);
+      const widthOf = (label: string) => ctx.measureText(label).width;
+      const xTicks = gexMagnitudeTicks(scale, scaleMode, plotW, widthOf);
+      const tickLabels = layoutMagnitudeTickLabels(xTicks, scale, scaleMode, pad.left, plotW, widthOf);
 
       ctx.font = "10px ui-monospace, SF Mono, Menlo, Consolas, monospace";
       ctx.fillStyle = colors.muted;
@@ -590,12 +598,8 @@ export function GexExpiryChart({ bucket, scaleMode }: { bucket: GexBucket; scale
       ctx.fillText("Expiry / DTE", 8, 12);
       ctx.textAlign = "center";
       ctx.fillText(scaleMode === "log" ? "|Net GEX| (Log)" : "|Net GEX| (Linear)", pad.left + plotW / 2, 12);
-      for (const tick of xTicks) {
-        const x = zeroX + mapGexMagnitude(tick, scale, scaleMode) * Math.max(0, plotW - 4);
-        const label = formatAxisGexMagnitude(tick);
-        const labelW = ctx.measureText(label).width;
-        const clampedX = Math.min(Math.max(x, pad.left + labelW / 2), pad.left + plotW - labelW / 2);
-        ctx.fillText(label, clampedX, 26);
+      for (const item of tickLabels) {
+        ctx.fillText(item.label, item.center, 26);
       }
       ctx.textAlign = "left";
 
@@ -642,6 +646,7 @@ export function GexExpiryChart({ bucket, scaleMode }: { bucket: GexBucket; scale
       wrap.dataset.gexZeroX = String(Math.round(zeroX));
       wrap.dataset.gexPlotLeft = String(Math.round(pad.left));
       wrap.dataset.gexAxisTicks = xTicks.map((tick) => formatAxisGexMagnitude(tick)).join("|");
+      wrap.dataset.gexTickBoxes = serializeTickBoxes(tickLabels);
       wrap.dataset.gexExpiryLabels = sorted.map((row) => formatExpiryDteLabel(row.expiry, row.dte)).join("|");
       wrap.dataset.gexRowYs = rowYs.map((y) => String(Math.round(y))).join(",");
       wrap.dataset.gexAxisXTitle = scaleMode === "log" ? "|Net GEX| (Log)" : "|Net GEX| (Linear)";

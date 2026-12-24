@@ -53,6 +53,36 @@ async function openQqqGex(page: Page) {
   return panel;
 }
 
+function parseTickBoxes(raw: string | null) {
+  return (raw ?? "").split("|").filter(Boolean).map((part) => {
+    const [label, left, right] = part.split(":");
+    return { label, left: Number(left), right: Number(right) };
+  });
+}
+
+async function assertTickBoxesClear(chart: ReturnType<Page["locator"]>, options: { minClearance?: number; expectZero?: boolean } = {}) {
+  const minClearance = options.minClearance ?? 8;
+  await expect(chart).toHaveAttribute("data-gex-tick-boxes", /.+/);
+  const boxes = parseTickBoxes(await chart.getAttribute("data-gex-tick-boxes"));
+  expect(boxes.length).toBeGreaterThan(1);
+  if (options.expectZero !== false) expect(boxes[0]?.label).toBe("$0");
+  for (let i = 1; i < boxes.length; i += 1) {
+    expect(boxes[i].left).toBeGreaterThanOrEqual(boxes[i - 1].right + minClearance - 0.2);
+  }
+}
+
+async function openSpxGex(page: Page) {
+  await page.goto("/?gex=1");
+  await expect(page.locator("[data-main-gex-panel='true']")).toBeVisible();
+  await page.locator(".toolbar-symbol-button").click();
+  await page.getByRole("radio", { name: "Indices" }).click();
+  await page.getByRole("option", { name: /SPX/ }).click();
+  const panel = page.locator("[data-main-gex-panel='true']");
+  await expect(panel.locator("[data-gex-empty='true']")).toHaveCount(0);
+  await expect(panel.locator("[data-gex-chart='net']")).toBeVisible();
+  return panel;
+}
+
 async function assertHeaderUnclipped(page: Page) {
   const header = page.locator("[data-gex-panel-header='true']");
   const title = header.locator("strong");
@@ -93,6 +123,7 @@ test.describe("GEX unilateral bars and log scale", () => {
     expect(ticks[0]).toBe("$0");
     expect(ticks.some((tick) => tick.startsWith("-") || tick.startsWith("+"))).toBeFalsy();
     expect(ticks.at(-1)).toMatch(/B$/);
+    await assertTickBoxesClear(chart);
 
     await panel.screenshot({ path: path.join(ARTIFACTS, "gex-log-dark-1440x900.png") });
 
@@ -102,12 +133,15 @@ test.describe("GEX unilateral bars and log scale", () => {
     const linearTicks = (await chart.getAttribute("data-gex-axis-ticks") ?? "").split("|");
     expect(linearTicks[0]).toBe("$0");
     expect(linearTicks.some((tick) => tick.startsWith("-"))).toBeFalsy();
+    await assertTickBoxesClear(chart);
     await panel.screenshot({ path: path.join(ARTIFACTS, "gex-lin-dark-1440x900.png") });
 
     await panel.getByRole("button", { name: "Call/Put Split" }).click();
     await expect(panel.locator("[data-gex-chart='split']")).toBeVisible();
     const split = panel.locator("[data-gex-chart='split']");
     expect(Number(await split.getAttribute("data-gex-zero-x"))).toBe(Number(await split.getAttribute("data-gex-plot-left")));
+    await assertTickBoxesClear(split);
+    await panel.screenshot({ path: path.join(ARTIFACTS, "gex-split-dark-1440x900.png") });
   });
 
   test("Light Mode paints a light GEX canvas and keeps the header unclipped", async ({ page }) => {
@@ -144,6 +178,7 @@ test.describe("GEX unilateral bars and log scale", () => {
     const ticks = (await expiry.getAttribute("data-gex-axis-ticks") ?? "").split("|");
     expect(ticks[0]).toBe("$0");
     expect(ticks.some((tick) => tick.startsWith("-"))).toBeFalsy();
+    await assertTickBoxesClear(expiry);
     await expiry.locator("canvas").hover({ position: { x: 120, y: 52 } });
     await expect(panel.locator("[data-gex-expiry-tooltip='true']")).toContainText("Net GEX");
     await expect(panel.locator("[data-gex-expiry-tooltip='true']")).toContainText("% of gross gamma");
@@ -171,6 +206,11 @@ test.describe("GEX unilateral bars and log scale", () => {
     const xTicks = (await curve.getAttribute("data-gex-x-ticks") ?? "").split("|").filter(Boolean);
     expect(xTicks.length).toBeGreaterThan(1);
     expect(xTicks.length).toBeLessThanOrEqual(6);
+    await assertTickBoxesClear(curve, { expectZero: false });
+    const yYs = (await curve.getAttribute("data-gex-y-tick-ys") ?? "").split("|").map(Number).sort((a, b) => a - b);
+    for (let i = 1; i < yYs.length; i += 1) {
+      expect(yYs[i] - yYs[i - 1]).toBeGreaterThanOrEqual(16);
+    }
     await curve.locator("canvas").hover({ position: { x: 140, y: 120 } });
     await expect(panel.locator("[data-gex-curve-tooltip='true']")).toContainText("Net GEX");
     await panel.screenshot({ path: path.join(ARTIFACTS, "gex-curve-dark-1440x900.png") });
@@ -189,5 +229,66 @@ test.describe("GEX unilateral bars and log scale", () => {
       return cells.some((cell) => cell.scrollWidth > cell.clientWidth + 1);
     });
     expect(clipped).toBeFalsy();
+    await assertHeaderUnclipped(page);
+    await panel.screenshot({ path: path.join(ARTIFACTS, "gex-strikes-dark-1440x900.png") });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/theme-light/);
+    await panel.screenshot({ path: path.join(ARTIFACTS, "gex-strikes-light-1440x900.png") });
+    await panel.getByRole("tab", { name: "Curve" }).click();
+    await expect(panel.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-canvas-bg", "#FFFFFF");
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='curve']"), { expectZero: false });
+    await panel.screenshot({ path: path.join(ARTIFACTS, "gex-curve-light-1440x900.png") });
+  });
+
+  test("SPX narrow rail keeps $205M-class max tick clear of the previous decade", async ({ page }) => {
+    const panel = await openSpxGex(page);
+    const chart = panel.locator("[data-gex-chart='net']");
+    await expect(chart).toHaveAttribute("data-gex-scale", "log");
+    const ticks = (await chart.getAttribute("data-gex-axis-ticks") ?? "").split("|");
+    expect(ticks[0]).toBe("$0");
+    expect(ticks.at(-1)).toBe("$205.18M");
+    expect(ticks.includes("$100M")).toBeFalsy();
+    await assertTickBoxesClear(chart);
+    await assertHeaderUnclipped(page);
+    await page.screenshot({ path: path.join(ARTIFACTS, "obsidian-spx-gex-v2-1440x900.png"), fullPage: true });
+
+    await panel.getByRole("button", { name: "Call/Put Split" }).click();
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='split']"));
+    await panel.getByRole("tab", { name: "Expiry" }).click();
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='expiry']"));
+    await panel.getByRole("tab", { name: "Curve" }).click();
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='curve']"), { expectZero: false });
+
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/theme-light/);
+    await panel.getByRole("tab", { name: "Ladder" }).click();
+    await panel.getByRole("button", { name: "Net" }).click();
+    await expect(panel.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-canvas-bg", "#FFFFFF");
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='net']"));
+    await panel.getByRole("button", { name: "Call/Put Split" }).click();
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='split']"));
+    await panel.getByRole("tab", { name: "Strikes" }).click();
+    const clipped = await panel.locator(".gex-table").evaluate((node) => {
+      const cells = [...node.querySelectorAll("th, td")];
+      return cells.some((cell) => cell.scrollWidth > cell.clientWidth + 1);
+    });
+    expect(clipped).toBeFalsy();
+    await panel.getByRole("tab", { name: "Expiry" }).click();
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='expiry']"));
+    await panel.getByRole("tab", { name: "Curve" }).click();
+    await assertTickBoxesClear(panel.locator("[data-gex-chart='curve']"), { expectZero: false });
+    await assertHeaderUnclipped(page);
+
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    await panel.getByRole("tab", { name: "Ladder" }).click();
+    await panel.getByRole("button", { name: "Net" }).click();
+    await panel.getByRole("tab", { name: "0DTE" }).click();
+    const zeroDte = panel.locator("[data-gex-chart='net']");
+    await expect(zeroDte).toBeVisible();
+    const zeroTicks = (await zeroDte.getAttribute("data-gex-axis-ticks") ?? "").split("|");
+    expect(zeroTicks.at(-1)).toMatch(/115\.69M$/);
+    await assertTickBoxesClear(zeroDte);
   });
 });
