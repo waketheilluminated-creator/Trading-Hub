@@ -21,9 +21,8 @@ export function formatAxisGex(value: number): string {
   return `${sign}$${abs.toFixed(0)}`;
 }
 
-export function netRegimeLabel(netGex: number | null | undefined, regime: "positive" | "negative" | null | undefined): string {
-  const gamma = regime === "negative" ? "-γ" : "+γ";
-  return `Net ${formatGexUsd(netGex)} · ${gamma}`;
+export function netRegimeLabel(netGex: number | null | undefined): string {
+  return formatGexUsd(netGex);
 }
 
 export function niceAxisTicks(min: number, max: number, count: number): number[] {

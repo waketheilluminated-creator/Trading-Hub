@@ -1,7 +1,7 @@
 import { parseGexSymbol } from "./symbol.ts";
 
 export const YAHOO_CHART_HOST = "https://query1.finance.yahoo.com";
-export const GEX_CANDLE_INTERVALS = ["5m", "15m", "1h", "1D"] as const;
+export const GEX_CANDLE_INTERVALS = ["1m", "5m", "15m", "1h", "4H", "1D"] as const;
 export type GexCandleInterval = (typeof GEX_CANDLE_INTERVALS)[number];
 
 const YAHOO_INDEX: Record<string, string> = {
@@ -12,15 +12,6 @@ const YAHOO_INDEX: Record<string, string> = {
   XSP: "^XSP",
 };
 
-const INTERVAL_QUERY: Record<GexCandleInterval, { interval: string; range: string }> = {
-  "5m": { interval: "5m", range: "5d" },
-  "15m": { interval: "15m", range: "5d" },
-  "1h": { interval: "1h", range: "1mo" },
-  "1D": { interval: "1d", range: "1y" },
-};
-
-const FORGED_PARAMS = ["url", "host", "feed", "href", "src", "endpoint"];
-
 export type GexCandle = {
   time: number;
   open: number;
@@ -29,6 +20,47 @@ export type GexCandle = {
   close: number;
   volume: number;
 };
+
+const INTERVAL_QUERY: Record<GexCandleInterval, { interval: string; range: string }> = {
+  "1m": { interval: "1m", range: "1d" },
+  "5m": { interval: "5m", range: "5d" },
+  "15m": { interval: "15m", range: "5d" },
+  "1h": { interval: "1h", range: "1mo" },
+  "4H": { interval: "1h", range: "1mo" },
+  "1D": { interval: "1d", range: "1y" },
+};
+
+const CHART_INTERVAL_TO_GEX: Record<string, GexCandleInterval> = {
+  "1": "1m",
+  "5": "5m",
+  "15": "15m",
+  "60": "1h",
+  "240": "4H",
+  D: "1D",
+};
+
+export function chartIntervalToGexCandle(interval: string): GexCandleInterval | null {
+  return CHART_INTERVAL_TO_GEX[interval] ?? null;
+}
+
+export function aggregateHourlyToFourHour(candles: GexCandle[]): GexCandle[] {
+  const buckets = new Map<number, GexCandle>();
+  for (const candle of candles) {
+    const time = Math.floor(candle.time / 14_400) * 14_400;
+    const current = buckets.get(time);
+    if (!current) {
+      buckets.set(time, { ...candle, time });
+      continue;
+    }
+    current.high = Math.max(current.high, candle.high);
+    current.low = Math.min(current.low, candle.low);
+    current.close = candle.close;
+    current.volume += candle.volume;
+  }
+  return [...buckets.values()].sort((a, b) => a.time - b.time);
+}
+
+const FORGED_PARAMS = ["url", "host", "feed", "href", "src", "endpoint"];
 
 export type ParsedCandleQuery =
   | { ok: true; symbol: string; yahooSymbol: string; interval: GexCandleInterval }
@@ -60,6 +92,7 @@ export function isAllowedYahooChartUrl(url: string): boolean {
   const range = parsed.searchParams.get("range");
   if (parsed.searchParams.size !== 2) return false;
   return (
+    (interval === "1m" && range === "1d") ||
     (interval === "5m" && range === "5d") ||
     (interval === "15m" && range === "5d") ||
     (interval === "1h" && range === "1mo") ||
@@ -75,7 +108,7 @@ export function parseGexCandleQuery(url: URL): ParsedCandleQuery {
   if (!parsed.ok) return parsed;
   const intervalRaw = url.searchParams.get("interval") || "1h";
   if (!GEX_CANDLE_INTERVALS.includes(intervalRaw as GexCandleInterval)) {
-    return { ok: false, error: "Interval must be 5m, 15m, 1h, or 1D." };
+    return { ok: false, error: "Interval must be 1m, 5m, 15m, 1h, 4H, or 1D." };
   }
   const interval = intervalRaw as GexCandleInterval;
   return { ok: true, symbol: parsed.symbol, yahooSymbol: yahooSymbolFor(parsed.symbol), interval };

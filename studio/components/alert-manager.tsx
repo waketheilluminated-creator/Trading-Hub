@@ -74,7 +74,7 @@ function fmtTime(ms: number) {
 }
 
 /** Side-panel alert manager: Alerts tab (pause/resume/delete) and Log tab. */
-export function AlertManager({ feed, onCreate }: { feed: ReturnType<typeof useAlertFeed>; onCreate: () => void }) {
+export function AlertManager({ feed }: { feed: ReturnType<typeof useAlertFeed> }) {
   const [tab, setTab] = useState<"alerts" | "log">("alerts");
   const [busy, setBusy] = useState<string | null>(null);
   const act = async (id: string, action: "pause" | "resume" | "delete") => {
@@ -120,7 +120,6 @@ export function AlertManager({ feed, onCreate }: { feed: ReturnType<typeof useAl
               </div>
             </div>
           ))}
-          <button className="add-alert" onClick={onCreate}>＋ Create alert</button>
         </>
       ) : (
         <>

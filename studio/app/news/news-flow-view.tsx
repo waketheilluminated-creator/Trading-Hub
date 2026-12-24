@@ -338,7 +338,7 @@ export function NewsFlowView() {
         <div className="nf-header-actions">
           <span className={`nf-live nf-live-${live}`} data-live={live}>{liveLabel}</span>
           <button type="button" className="nf-icon-btn" aria-label="Refresh" onClick={() => { void refresh(true); }}>↻</button>
-          <Link prefetch={false} className="nf-gex-btn" href="/gex" onClick={hardNavigate("/gex")}>GEX</Link>
+          <Link prefetch={false} className="nf-gex-btn" href="/?gex=1" onClick={hardNavigate("/?gex=1")}>GEX</Link>
           <Link prefetch={false} className="nf-chart-btn" href="/" onClick={hardNavigate("/")}>← Chart</Link>
         </div>
       </header>

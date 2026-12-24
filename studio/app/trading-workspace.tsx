@@ -111,7 +111,6 @@ import {
   readServerWorkspaceTree,
   subscribeWorkspaceLayout,
 } from "@/lib/workspace-layout-store.js";
-import { LayoutMenu } from "@/components/layout-menu";
 import { TilingWorkspace } from "@/components/tiling-workspace";
 import { legendEntries, studyDefinition, type StudyId } from "@/lib/chart-studies.ts";
 import { buildPineRenderModel, describePineModel, pineModelHasOutput, type PineMarkerModel, type PineRenderModel, type PineRuntimeOutput } from "@/lib/pine-chart-model.ts";
@@ -143,6 +142,8 @@ import { commitUserFeatures, readClientUserFeatures, subscribeUserFeatures, type
 import { WorkspaceSettingsModal } from "@/components/workspace-settings-modal";
 import { GexAttachedPanel } from "./gex/gex-attached-panel";
 import { useGexSession } from "@/lib/gex/session.ts";
+import { chartIntervalToGexCandle, type GexCandle } from "@/lib/gex/candles.ts";
+import { isUsCashSymbol } from "@/lib/symbol-search-nav.ts";
 import { savePineSource, usePineSource } from "./pine-source";
 
 type Candle = CandlestickData<Time> & { volume?: number };
@@ -349,6 +350,7 @@ export function TradingWorkspace() {
   const urlSymbol = useSyncExternalStore(subscribeWorkspaceSymbolParam, readWorkspaceSymbolParam, () => null);
   const [pickedSymbol, setPickedSymbol] = useState<string | null>(null);
   const symbol = pickedSymbol ?? urlSymbol ?? "BTCUSDT";
+  const usCash = isUsCashSymbol(symbol);
   const setSymbol = setPickedSymbol;
   const [marketCatalog, setMarketCatalog] = useState<MarketOption[]>(() => fallbackCatalog() as MarketOption[]);
   const [symbolSearchOpen, setSymbolSearchOpen] = useState(false);
@@ -358,7 +360,7 @@ export function TradingWorkspace() {
     try {
       const stored = JSON.parse(window.localStorage.getItem("pilab-recent-symbols") || "[]");
       return Array.isArray(stored) && stored.every((item) => typeof item === "string")
-        ? stored.map((item) => { const parsed = parseMarketId(item); return formatMarketId(parsed.venue, parsed.symbol); })
+        ? stored.map((item) => { if (String(item).startsWith("YAHOO:")) return String(item); const parsed = parseMarketId(item); return formatMarketId(parsed.venue, parsed.symbol); })
         : ["BYBIT:BTCUSDT", "BYBIT:ETHUSDT"];
     } catch { return ["BYBIT:BTCUSDT", "BYBIT:ETHUSDT"]; }
   });
@@ -388,7 +390,17 @@ export function TradingWorkspace() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mainGexWidth, setMainGexWidth] = useState(320);
   const gexMarket = marketCatalog.find((item) => item.symbol === symbol) ?? null;
-  const gexSession = useGexSession(userFeatures.gex, symbol, gexMarket);
+  const gexSession = useGexSession(userFeatures.gex, symbol, usCash ? { kind: "tradfi", underlying: symbol, base: symbol } : gexMarket);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("gex") !== "1") return;
+    commitUserFeatures({ ...readClientUserFeatures(), gex: true });
+    params.delete("gex");
+    const next = params.toString();
+    window.history.replaceState(null, "", next ? `${window.location.pathname}?${next}` : window.location.pathname);
+  }, []);
   const chartOpen = openPanelIds.includes("chart");
   const keyLevelsPanelOpen = openPanelIds.includes("key-levels");
   const largeOrdersPanelOpen = openPanelIds.includes("large-orders");
@@ -449,14 +461,14 @@ export function TradingWorkspace() {
   // TH-FEAT-12: does the server already have a snapshot for this symbol? Drives the default-on flame.
   const [liqProbe, setLiqProbe] = useState<{ symbol: string; has: boolean } | null>(null);
   useEffect(() => {
-    if (!chartSupportsLiqSample(symbol)) return;
+    if (usCash || !chartSupportsLiqSample(symbol)) return;
     let active = true;
     fetch(`/api/liq-heatmap?symbol=${encodeURIComponent(compactSymbol(symbol))}&probe=1`)
       // probe=1 answers 204 (not 404) when no snapshot exists, so an unrefreshed symbol does not log a console error.
       .then((response) => { if (active) setLiqProbe({ symbol, has: response.status === 200 }); })
       .catch(() => {});
     return () => { active = false; };
-  }, [symbol]);
+  }, [symbol, usCash]);
   const showLiqHeatmap = useSyncExternalStore(
     subscribePanePrefs,
     // ZEC/PYTH open with the overlay on; an explicitly saved choice (either way) always wins.
@@ -591,8 +603,8 @@ export function TradingWorkspace() {
   }, [refreshAlerts, chartVenue, symbol, zoneAlertsOn]);
   const [pinePlots, setPinePlots] = useState<PinePlot[]>([]);
   const [consoleHeight, setConsoleHeight] = useState(82);
-  const [layoutMenuNonce, setLayoutMenuNonce] = useState(0);
   const [pineApplied, setPineApplied] = useState(false);
+  const [dataMenuOpen, setDataMenuOpen] = useState(false);
   const [activeDrawingTool, setActiveDrawingTool] = useState<DrawingTool>("select");
   const favorites = useSyncExternalStore(subscribeDrawingFavorites, readClientDrawingFavorites, () => EMPTY_DRAWING_FAVORITES);
   const [drawingModes, setDrawingModes] = useState<DrawingModes>(initialDrawingModes);
@@ -679,7 +691,13 @@ export function TradingWorkspace() {
   }), [derivatives, interval, last, oiHistory]);
   const lineCount = useMemo(() => pine.split("\n").map((_, i) => i + 1).join("\n"), [pine]);
   const recentMarkets = useMemo(
-    () => recentSymbols.map((recent) => resolveRecentMarket(recent, marketCatalog) as MarketOption),
+    () => recentSymbols.map((recent) => {
+      if (recent.startsWith("YAHOO:")) {
+        const ticker = recent.slice(6);
+        return { symbol: ticker, base: ticker, quote: "USD", venue: "yahoo" as const, kind: "us-equity", name: ticker };
+      }
+      return resolveRecentMarket(recent, marketCatalog) as MarketOption;
+    }),
     [marketCatalog, recentSymbols],
   );
   const visibleConsoleHeight = Math.min(consoleHeight, Math.max(20, (editorBodyRef.current?.clientHeight ?? 245) - COLLAPSED_PANEL_HEIGHT - 43));
@@ -705,11 +723,11 @@ export function TradingWorkspace() {
 
   const selectMarket = (market: MarketOption) => {
     beginMarketLoad();
-    setChartVenue(market.venue);
+    if (market.venue !== "yahoo") setChartVenue(market.venue);
     setSymbol(market.symbol);
     closeSymbolSearch();
     setRecentSymbols((current) => {
-      const next = nextRecentSymbols(current, formatMarketId(market.venue, market.symbol));
+      const next = nextRecentSymbols(current, market.venue === "yahoo" ? `YAHOO:${market.symbol}` : formatMarketId(market.venue, market.symbol));
       try {
         window.localStorage.setItem("pilab-recent-symbols", JSON.stringify(next));
       } catch {
@@ -1036,7 +1054,7 @@ export function TradingWorkspace() {
   }, [chartVersion, liqAnchorTime, liqComputedLabel, liqZones, showLiqHeatmap]);
 
   useEffect(() => {
-    if (!showLiqHeatmap) return;
+    if (!showLiqHeatmap || usCash) return;
     let active = true;
     const sample = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("liqSample") === "1";
     let lastAsOf: string | null | undefined;
@@ -1056,10 +1074,10 @@ export function TradingWorkspace() {
     void load(true);
     const timer = window.setInterval(() => void load(false), LIQ_HEATMAP_POLL_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, [showLiqHeatmap, symbol]);
+  }, [showLiqHeatmap, symbol, usCash]);
 
   useEffect(() => {
-    if (!showKeyLevels && !keyLevelsPanelOpen) return;
+    if (usCash || (!showKeyLevels && !keyLevelsPanelOpen)) return;
     let active = true;
     const load = () => {
       fetch(`/api/key-levels?symbol=${encodeURIComponent(symbol)}`)
@@ -1074,7 +1092,7 @@ export function TradingWorkspace() {
     void load();
     const timer = window.setInterval(load, KEY_LEVELS_POLL_MS);
     return () => { active = false; window.clearInterval(timer); };
-  }, [keyLevelsPanelOpen, showKeyLevels, symbol]);
+  }, [keyLevelsPanelOpen, showKeyLevels, symbol, usCash]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -1231,7 +1249,7 @@ export function TradingWorkspace() {
   );
 
   useEffect(() => {
-    if (!showOiPane) return;
+    if (!showOiPane || usCash) return;
     let active = true;
     let retryPreferred = true;
     const load = () => loadOpenInterestSeries(derivativesExchange, symbol, interval, fetch, { retryPreferred })
@@ -1249,7 +1267,7 @@ export function TradingWorkspace() {
     load();
     const timer = window.setInterval(load, 30000);
     return () => { active = false; clearInterval(timer); };
-  }, [derivativesExchange, interval, showOiPane, symbol]);
+  }, [derivativesExchange, interval, showOiPane, symbol, usCash]);
 
   useEffect(() => {
     drawingSaveSchedulerRef.current?.flush();
@@ -1278,6 +1296,46 @@ export function TradingWorkspace() {
     let pollTimer = 0;
     let retryTimer = 0;
     let liveOpened = false;
+
+    if (usCash) {
+      const gexInterval = chartIntervalToGexCandle(interval) ?? "1h";
+      const load = async () => {
+        try {
+          const response = await fetch(`/api/gex/candles?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(gexInterval)}`, { cache: "no-store" });
+          const payload = await response.json() as { candles?: GexCandle[]; error?: string };
+          if (cancelled) return;
+          if (!response.ok) throw new Error(payload.error || "US equity candles are unavailable.");
+          const loaded = (payload.candles ?? []).map((candle) => toChartCandle(candle));
+          setCandles(loaded);
+          setLoading(false);
+          setConnected(true);
+          setMarketStatus({ phase: "polling", notice: "Yahoo · US Equity · Delayed 15m", error: loaded.length ? null : "US equity candles are unavailable." });
+          requestAnimationFrame(() => {
+            const count = loaded.length;
+            const timeScale = chartRef.current?.timeScale();
+            const pad = Math.max(4, timeScale?.options().rightOffset ?? 4);
+            if (count > INITIAL_VISIBLE_BARS) timeScale?.setVisibleLogicalRange({ from: count - INITIAL_VISIBLE_BARS, to: count - 1 + pad });
+            else chartRef.current?.timeScale().fitContent();
+          });
+        } catch (error) {
+          if (cancelled) return;
+          setLoading(false);
+          setConnected(false);
+          setMarketStatus({
+            phase: "error",
+            notice: null,
+            error: error instanceof Error ? error.message : "US equity candles are unavailable.",
+          });
+        }
+      };
+      void load();
+      pollTimer = window.setInterval(() => { void load(); }, 60_000);
+      return () => {
+        cancelled = true;
+        if (pollTimer) window.clearInterval(pollTimer);
+        setConnected(false);
+      };
+    }
 
     const applyLiveCandle = (candle: MarketCandle) => {
       if (cancelled) return;
@@ -1373,7 +1431,7 @@ export function TradingWorkspace() {
       stream?.close();
       setConnected(false);
     };
-  }, [symbol, interval, chartVenue, barCount, historyRetry]);
+  }, [symbol, interval, chartVenue, barCount, historyRetry, usCash]);
 
   useEffect(() => { candlesRef.current = liveCandles; }, [liveCandles]);
 
@@ -1454,12 +1512,13 @@ export function TradingWorkspace() {
   useEffect(() => {
     let live = true;
     const key = `${activeVenue}:${symbol}`;
+    if (usCash) return;
     fetch(`/api/market-meta?exchange=${activeVenue}&symbol=${encodeURIComponent(symbol)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((meta: { tickSize?: unknown } | null) => { if (live) setInstrumentTick({ key, tick: typeof meta?.tickSize === "number" ? meta.tickSize : null }); })
       .catch(() => { if (live) setInstrumentTick({ key, tick: null }); });
     return () => { live = false; };
-  }, [activeVenue, symbol]);
+  }, [activeVenue, symbol, usCash]);
 
   useEffect(() => {
     // Applied on every symbol/venue switch; lightweight-charts then picks tick spacing for the zoom level.
@@ -1501,6 +1560,7 @@ export function TradingWorkspace() {
   }, [chartVersion]);
 
   useEffect(() => {
+    if (usCash) return;
     let active = true;
     let retryPreferred = true;
     const load = () => loadDerivativesPulse(derivativesExchange, symbol, fetch, { retryPreferred })
@@ -1517,9 +1577,10 @@ export function TradingWorkspace() {
       });
     load(); const timer = window.setInterval(load, 30000);
     return () => { active = false; clearInterval(timer); };
-  }, [symbol, derivativesExchange]);
+  }, [symbol, derivativesExchange, usCash]);
 
   useEffect(() => {
+    if (usCash) return;
     let active = true;
     let retryPreferred = true;
     const load = () => loadOrderFlowCvd(derivativesExchange, symbol, interval, fetch, { retryPreferred })
@@ -1536,7 +1597,7 @@ export function TradingWorkspace() {
       });
     load(); const timer = window.setInterval(load, 15000);
     return () => { active = false; clearInterval(timer); };
-  }, [symbol, interval, derivativesExchange]);
+  }, [symbol, interval, derivativesExchange, usCash]);
 
 
   const runPine = useCallback(async () => {
@@ -1802,23 +1863,27 @@ export function TradingWorkspace() {
                 <button className="toolbar-symbol-button" aria-label="Search symbols (Cmd/Ctrl+K)" title="Search symbols (Cmd/Ctrl+K)" onClick={() => setSymbolSearchOpen(true)}><strong>{symbol.replace("USDT", " / USDT")}</strong><span>⌄</span></button><span className="toolbar-separator" />
                 {INTERVALS.map((item) => <button key={item.value} onClick={() => { beginMarketLoad(); setInterval(item.value); }} className={`time-button ${interval === item.value ? "active" : ""}`}>{item.label}</button>)}
                 <span className="toolbar-separator" />
-                <IndicatorsMenu added={studyAdded} pineApplied={pineApplied} onToggleStudy={toggleStudyFromMenu} onAddPine={runPine} open={indicatorsOpen} onOpenChange={setIndicatorsOpen} />
-                <OverlayToggles
-                  unfilledLargeOrdersVisible={showLargeOrderSr}
-                  onUnfilledLargeOrdersToggle={() => setShowLargeOrderSr((value) => !value)}
-                  executedLargeTradesVisible={showLargeTrades}
-                  onExecutedLargeTradesToggle={() => setShowLargeTrades((value) => !value)}
-                  liqHeatmapVisible={showLiqHeatmap}
-                  onLiqHeatmapToggle={() => setShowLiqHeatmap((value) => !value)}
-                  keyLevelsVisible={showKeyLevels}
-                  onKeyLevelsToggle={() => setShowKeyLevels((value) => !value)}
-                  liqRefreshState={liqRefreshState}
-                  liqRefreshCooldownSec={liqCooldownSec}
-                  onLiqRefresh={refreshLiqZones}
-                />
-                <LiqBreaksPanel symbol={symbol} variant="studio" />
+                <IndicatorsMenu added={studyAdded} onToggleStudy={toggleStudyFromMenu} open={indicatorsOpen} onOpenChange={setIndicatorsOpen} />
+                {usCash ? null : (
+                  <>
+                    <OverlayToggles
+                      unfilledLargeOrdersVisible={showLargeOrderSr}
+                      onUnfilledLargeOrdersToggle={() => setShowLargeOrderSr((value) => !value)}
+                      executedLargeTradesVisible={showLargeTrades}
+                      onExecutedLargeTradesToggle={() => setShowLargeTrades((value) => !value)}
+                      liqHeatmapVisible={showLiqHeatmap}
+                      onLiqHeatmapToggle={() => setShowLiqHeatmap((value) => !value)}
+                      keyLevelsVisible={showKeyLevels}
+                      onKeyLevelsToggle={() => setShowKeyLevels((value) => !value)}
+                      liqRefreshState={liqRefreshState}
+                      liqRefreshCooldownSec={liqCooldownSec}
+                      onLiqRefresh={refreshLiqZones}
+                    />
+                    <LiqBreaksPanel symbol={symbol} variant="studio" />
+                  </>
+                )}
               </div>
-              <div className="toolbar-cluster"><button className={`chart-replay-button${replay ? " active" : ""}`} data-replay={replay?.phase ?? "off"} aria-pressed={!!replay} aria-label="Bar replay" title={replay ? REPLAY_TOOLTIP_ON : REPLAY_TOOLTIP} onClick={() => setReplay(replay ? null : { phase: "pick", symbol })}><ReplayIcon /></button><button className="chart-alert-button" aria-label="Create alert (Alt+A)" title={replay ? "Alerts are disabled during replay" : "Create alert (Alt+A)"} disabled={!!replay} onClick={() => setShowAlertForm(true)}><span aria-hidden="true">◷</span> Alert</button><span className="toolbar-separator" /><select aria-label="Chart market venue" className="toolbar-venue-select" value={chartVenue} onChange={(event) => { const venue = event.target.value; if (!isMarketVenue(venue)) return; beginMarketLoad(); setChartVenue(venue); }}>{venueOptions()}</select><span className="toolbar-separator" /><span className={`live-dot ${marketStatus.phase === "error" ? "error" : connected ? "online" : marketStatus.phase === "polling" ? "polling" : ""}`} /><span className="live-copy">{marketStatus.phase === "error" ? "Market error" : marketStatus.phase === "live" ? `Live · ${venueLabel(activeVenue)}` : marketStatus.phase === "polling" ? `Polling · ${venueLabel(activeVenue)}` : "Connecting"}</span><span className="toolbar-separator" /><select aria-label="History bars" title="Bars of history to load" className="toolbar-venue-select toolbar-bars-select" value={barCount} onChange={(event) => writeBarCountPref(Number(event.target.value))}>{CHART_BAR_COUNT_OPTIONS.map((count) => <option key={count} value={count}>{count.toLocaleString("en-US")} bars</option>)}</select><button className="time-button" title="Fit all bars and auto-scale price" onClick={() => fitChartView(chartRef.current)}>Fit</button></div>
+              <div className="toolbar-cluster"><button className={`chart-replay-button${replay ? " active" : ""}`} data-replay={replay?.phase ?? "off"} aria-pressed={!!replay} aria-label="Bar replay" title={replay ? REPLAY_TOOLTIP_ON : REPLAY_TOOLTIP} onClick={() => setReplay(replay ? null : { phase: "pick", symbol })}><ReplayIcon /></button><button className="chart-alert-button" aria-label="Create alert (Alt+A)" title={replay ? "Alerts are disabled during replay" : "Create alert (Alt+A)"} disabled={!!replay} onClick={() => setShowAlertForm(true)}><span aria-hidden="true">◷</span> Alert</button><span className="toolbar-separator" />{usCash ? null : <><select aria-label="Chart market venue" className="toolbar-venue-select" value={chartVenue} onChange={(event) => { const venue = event.target.value; if (!isMarketVenue(venue)) return; beginMarketLoad(); setChartVenue(venue); }}>{venueOptions()}</select><span className="toolbar-separator" /></>}<span className={`live-dot ${marketStatus.phase === "error" ? "error" : connected ? "online" : marketStatus.phase === "polling" ? "polling" : ""}`} /><span className="live-copy">{usCash ? (marketStatus.phase === "error" ? "Market error" : "Yahoo · US Equity · Delayed 15m") : marketStatus.phase === "error" ? "Market error" : marketStatus.phase === "live" ? `Live · ${venueLabel(activeVenue)}` : marketStatus.phase === "polling" ? `Polling · ${venueLabel(activeVenue)}` : "Connecting"}</span><span className="toolbar-separator" /><select aria-label="History bars" title="Bars of history to load" className="toolbar-venue-select toolbar-bars-select" value={barCount} onChange={(event) => writeBarCountPref(Number(event.target.value))}>{CHART_BAR_COUNT_OPTIONS.map((count) => <option key={count} value={count}>{count.toLocaleString("en-US")} bars</option>)}</select><button className="time-button" title="Fit all bars and auto-scale price" onClick={() => fitChartView(chartRef.current)}>Fit</button></div>
             </div>
             <div className="chart-gex-split">
             <div className="chart-region">
@@ -1836,7 +1901,7 @@ export function TradingWorkspace() {
               />
               <div className={`chart-stage ${drawingCursorClass}`} data-drawing-phase={drawingSession.phase} data-drawing-count={drawings.length} data-cvd-pane={showCvdPane ? "on" : "off"} data-oi-pane={showOiPane ? "on" : "off"} data-large-order-sr={showLargeOrderSr ? "on" : "off"} data-large-trades={showLargeTrades ? "on" : "off"} data-large-order-list={showLargeOrderSr || showLargeTrades ? "on" : "off"} data-liq-heatmap={showLiqHeatmap ? "on" : "off"} data-replay-active={replayCursor != null ? "on" : "off"} data-liq-anchor={liqAnchorTime ?? ""} data-last-visible={candles.at(-1)?.time ?? ""}>
               <div className="chart-legend">
-                <div className="market-head"><h1>{symbol.replace("USDT", "/USDT")} Perpetual</h1><span className="exchange-pill">{venueLabel(activeVenue).toUpperCase()}</span></div>
+                <div className="market-head"><h1>{usCash ? symbol : `${symbol.replace("USDT", "/USDT")} Perpetual`}</h1><span className="exchange-pill">{usCash ? "YAHOO" : venueLabel(activeVenue).toUpperCase()}</span></div>
                 <div className="quote-line"><span className="price" data-price-precision={pricePrecision ?? ""}>{fmtPrice(last?.close ?? null)}</span><span className={change >= 0 ? "positive" : "negative"}>{change >= 0 ? "+" : ""}{change.toFixed(2)}%</span><span>H {fmtPrice(last?.high ?? null)}</span><span>L {fmtPrice(last?.low ?? null)}</span></div>
                 <ChartStudyLegend rows={legendRows} onToggleVisible={toggleStudyVisible} onRemove={removeStudy} />
                 {showLiqHeatmap && <div className="indicator-label" data-liq-heatmap-legend="on"><span data-liq-legend="above"><i style={{ background: `rgba(${LIQ_SHORT_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_SHORT_RGB})` }} />{LIQ_LEGEND_ABOVE}</span><span data-liq-legend="below"><i style={{ background: `rgba(${LIQ_LONG_RGB}, 0.6)`, outline: `1px solid rgb(${LIQ_LONG_RGB})` }} />{LIQ_LEGEND_BELOW}</span>{liqZones.length > 0 && <span data-liq-zone-count={liqZones.length}>{liqZones.length} zone{liqZones.length > 1 ? "s" : ""}</span>}{liqZones.length > 0 && <span className="liq-risk-key" data-liq-legend-risk><i className="liq-risk-medium" data-border-px={liqZoneBorderWidth("中")} />{LIQ_LEGEND_RISK_MEDIUM}<i className="liq-risk-high" data-border-px={liqZoneBorderWidth("高")} />{LIQ_LEGEND_RISK_HIGH}<i className="liq-risk-extreme" data-border-px={liqZoneBorderWidth("极高")} />{LIQ_LEGEND_RISK_EXTREME}</span>}{liqUpdatedLabel && <span className="liq-updated" data-liq-updated>{liqUpdatedLabel}</span>}{liqVenuesFailed.length > 0 && <span className="liq-venues-warning" role="note" data-liq-venues-failed={liqVenuesFailed.join(",")} title={replay ? `No historical OI for replay: ${liqVenuesFailed.join(", ")}` : `Estimator could not reach: ${liqVenuesFailed.join(", ")}`}>⚠ {replay ? `回放不可用 unavailable: ${liqVenuesFailed.join(", ")}` : `${liqVenuesFailed.length} venue${liqVenuesFailed.length > 1 ? "s" : ""} failed`}</span>}{liqZones.length > 0 && !replay && <button type="button" className={`liq-zone-bell${zoneAlertsOn ? " active" : ""}`} data-liq-zone-alert={zoneAlertsOn ? "on" : "off"} aria-pressed={zoneAlertsOn} aria-label={ZONE_ALERT_LABEL} title={zoneAlertError ?? `${ZONE_ALERT_LABEL}${zoneAlertsOn ? "（已开启）" : ""}`} disabled={zoneAlertBusy} onClick={() => void toggleZoneAlerts()}>{zoneAlertsOn ? "🔔" : "🔕"}</button>}<button type="button" className="indicator-remove" aria-label="Remove liquidation heatmap" title="Hide liquidation heatmap" onClick={() => setShowLiqHeatmap(false)}>×</button></div>}
@@ -1884,7 +1949,7 @@ export function TradingWorkspace() {
                   }
                 }} /></label>
               </form>}
-              {marketStatus.notice && candles.length > 0 && <div className="market-banner" role="status">{marketStatus.notice} Switch venue to try another feed.</div>}
+              {marketStatus.notice && candles.length > 0 && <div className="market-banner" role="status">{usCash ? marketStatus.notice : `${marketStatus.notice} Switch venue to try another feed.`}</div>}
               {((showCvdPane && !cvdModel.available) || (showOiPane && !oiModel.available) || (showLargeOrderSr && largeOrderNotice) || (showLargeTrades && largeTradeNotice)) && (
                 <div className="pane-empty-notice" role="status">
                   {[
@@ -1941,11 +2006,11 @@ export function TradingWorkspace() {
             </div>
             <div className="advanced-tab-body" hidden={advancedTab !== "derivatives"}>
               <div className="metric-grid">
-                <button type="button" className={`metric-card pane-toggle ${showOiPane ? "active" : ""}`} aria-label="Toggle open interest pane" aria-pressed={showOiPane} title={showOiPane ? "Hide open interest pane" : "Show open interest pane"} onClick={() => setShowOiPane((value) => !value)}>
+                <div className="metric-card" data-oi-metric="true">
                   <span>Open interest</span>
                   <strong>${formatCompact(derivatives?.openInterestValue ?? null)}</strong>
                   <small>{formatCompact(derivatives?.openInterestAmount ?? null)} {symbol.replace("USDT", "")}</small>
-                </button>
+                </div>
                 <div className="metric-card"><span>Funding / 8h</span><strong className={(derivatives?.fundingRate ?? 0) >= 0 ? "positive" : "negative"}>{derivatives?.fundingRate == null ? "—" : `${(derivatives.fundingRate * 100).toFixed(4)}%`}</strong><small>{derivatives?.nextFundingTimestamp ? `Next ${new Date(derivatives.nextFundingTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Current rate"}</small></div>
                 <div className="metric-card"><span>Mark price</span><strong>{fmtPrice(derivatives?.markPrice ?? null)}</strong><small>Fair price</small></div>
                 <div className="metric-card"><span>Basis</span><strong className={((derivatives?.markPrice ?? 0) - (derivatives?.indexPrice ?? 0)) >= 0 ? "positive" : "negative"}>{derivatives?.markPrice && derivatives?.indexPrice ? `${(((derivatives.markPrice - derivatives.indexPrice) / derivatives.indexPrice) * 100).toFixed(3)}%` : "—"}</strong><small>Mark vs index</small></div>
@@ -1957,18 +2022,18 @@ export function TradingWorkspace() {
             </div>
             <div className="advanced-tab-body" hidden={advancedTab !== "order-flow"}>
               <div className="metric-grid">
-                <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
+                <div className="metric-card" data-cvd-metric="perp">
                   <span>Perp CVD</span>
                   <strong className={signedClass(cvd?.perp.available ? cvd.perp.cvd : null)}>{cvd?.perp.available ? formatSigned(cvd.perp.cvd) : "—"}</strong>
                   <small>{cvd?.perp.available ? summarizeCvdWindow(cvd.perp) : shortCopy(cvd?.perp.reason, "No perp trades")}</small>
                   {cvd?.perp.available && <CvdSpark bars={cvd.perp.spark.length > 1 ? cvd.perp.spark : cvd.perp.bars} />}
-                </button>
-                <button type="button" className={`metric-card pane-toggle ${showCvdPane ? "active" : ""}`} aria-label="Toggle CVD pane" aria-pressed={showCvdPane} title={showCvdPane ? "Hide CVD pane" : "Show CVD pane"} onClick={() => setShowCvdPane((value) => !value)}>
+                </div>
+                <div className="metric-card" data-cvd-metric="spot">
                   <span>Spot CVD</span>
                   <strong className={signedClass(cvd?.spot.available ? cvd.spot.cvd : null)}>{cvd?.spot.available ? formatSigned(cvd.spot.cvd) : "—"}</strong>
                   <small>{cvd?.spot.available ? summarizeCvdWindow(cvd.spot) : shortCopy(cvd?.spot.reason, "No spot trades")}</small>
                   {cvd?.spot.available && <CvdSpark bars={cvd.spot.spark.length > 1 ? cvd.spot.spark : cvd.spot.bars} />}
-                </button>
+                </div>
                 <div className="metric-card">
                   <span>Futures − spot</span>
                   <strong className={signedClass(cvd?.comparison.perpMinusSpotDelta ?? null)}>{formatSigned(cvd?.comparison.perpMinusSpotDelta ?? null)}</strong>
@@ -1989,7 +2054,7 @@ export function TradingWorkspace() {
       case "alerts":
         return (
           <div className="alerts-panel-body">
-            <AlertManager feed={alertFeed} onCreate={() => setShowAlertForm(true)} />
+            <AlertManager feed={alertFeed} />
           </div>
         );
       case "ai":
@@ -2024,9 +2089,29 @@ export function TradingWorkspace() {
   return (
     <main className="studio-shell">
       <header className="topbar">
-        <div className="brand"><span className="brand-mark">TH</span><span>Trading Hub</span><small>crypto workspace</small></div>
-        <button className="market-switcher" aria-label="Search symbols (Cmd/Ctrl+K)" title="Search symbols (Cmd/Ctrl+K)" onClick={() => setSymbolSearchOpen(true)}><span className="coin-badge">{symbol === "BTCUSDT" ? "₿" : symbol.slice(0, 1)}</span><span className="market-copy"><strong>{symbol.replace("USDT", " / USDT")}</strong><span>Perpetual · {venueLabel(chartVenue)}</span></span><span className="market-chevron">⌄</span></button>
-        <div className="top-actions"><nav className="desk-nav" aria-label="Data pages"><Link prefetch={false} className="desk-link" href="/gex" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); window.location.assign("/gex"); }}>GEX</Link>{userFeatures.newsShortcut ? <Link prefetch={false} className="desk-link" href="/news" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); window.location.assign("/news"); }}>News</Link> : null}<Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link><Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link><Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link><button type="button" className="desk-link" data-settings-button="true" onClick={() => setSettingsOpen(true)}>Settings</button></nav><button className="ai-button" onClick={() => toggleWorkspacePanel("ai")}><span>✦</span> AI Analyst <em>BYOK</em></button><button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button><LayoutMenu key={layoutMenuNonce} tree={layoutTree} onTogglePanel={toggleWorkspacePanel} onPreset={(name) => commitWorkspacePreset(name)} onReset={() => commitWorkspacePreset("default-desk")} /></div>
+        <div className="brand"><span className="brand-mark">TH</span><span>Trading Hub</span><small>workspace</small></div>
+        <div className="top-actions">
+          <nav className="desk-nav desk-nav-wide" aria-label="Data pages">
+            {userFeatures.newsShortcut ? <Link prefetch={false} className="desk-link" href="/news" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); window.location.assign("/news"); }}>News</Link> : null}
+            <Link prefetch={false} className="desk-link" href="/etf-flows">ETF Flows</Link>
+            <Link prefetch={false} className="desk-link" href="/cvd-oi">CVD / OI</Link>
+            <Link prefetch={false} className="desk-link" href="/cex-netflow" aria-label="Exchange Net Flow Pulse (proxy)">Net Flow</Link>
+          </nav>
+          <div className="data-menu">
+            <button type="button" className="desk-link data-menu-button" aria-haspopup="menu" aria-expanded={dataMenuOpen} onClick={() => setDataMenuOpen((value) => !value)}>Data ▾</button>
+            {dataMenuOpen ? (
+              <div className="data-menu-popover" role="menu" aria-label="Data pages">
+                {userFeatures.newsShortcut ? <Link prefetch={false} role="menuitem" className="desk-link" href="/news">News</Link> : null}
+                <Link prefetch={false} role="menuitem" className="desk-link" href="/etf-flows">ETF Flows</Link>
+                <Link prefetch={false} role="menuitem" className="desk-link" href="/cvd-oi">CVD / OI</Link>
+                <Link prefetch={false} role="menuitem" className="desk-link" href="/cex-netflow">Net Flow</Link>
+              </div>
+            ) : null}
+          </div>
+          <button className="ai-button" onClick={() => toggleWorkspacePanel("ai")}><span>✦</span> AI Analyst</button>
+          <button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} aria-pressed={theme === "light"} data-theme-current={theme} onClick={() => applyTheme(nextTheme(currentDocumentTheme()))}><ThemeIcon theme={theme} /></button>
+          <button type="button" className="settings-layout-button" data-settings-button="true" aria-label="Settings and layout" title="Settings and layout" onClick={() => setSettingsOpen(true)}>⚙</button>
+        </div>
       </header>
 
       <section className="workspace">
@@ -2034,7 +2119,7 @@ export function TradingWorkspace() {
           tree={layoutTree}
           onTreeChange={applyLayoutTree}
           renderPanel={renderWorkspacePanel}
-          onAddPanelRequest={() => setLayoutMenuNonce((value) => value + 1)}
+          onAddPanelRequest={() => setSettingsOpen(true)}
         />
       </section>
       {!openPanelIds.includes("ai") && <AiAnalystDrawer open={false} onClose={() => {}} snapshot={aiSnapshot as Parameters<typeof AiAnalystDrawer>[0]["snapshot"]} />}
@@ -2048,7 +2133,7 @@ export function TradingWorkspace() {
         onClose={closeSymbolSearch}
         onSelectMarket={selectMarket}
       />
-      <footer className="footer"><div className="status-group"><span className="tiny-dot" /><span>{venueLabel(activeVenue)} public feed</span><span data-bar-count={candles.length}>{candles.length.toLocaleString("en-US")} bars{olderLoading ? " · loading older…" : ""}</span><span>CCXT normalized</span><span>Pine v5 subset</span><span>AI context ready</span></div><span>UTC · Data for analysis only</span></footer>
+      <footer className="footer"><div className="status-group"><span className="tiny-dot" /><span>{usCash ? "Yahoo · US Equity" : `${venueLabel(activeVenue)} public feed`}</span><span data-bar-count={candles.length}>{candles.length.toLocaleString("en-US")} bars{olderLoading ? " · loading older…" : ""}</span><span>{usCash ? "Delayed 15m" : "CCXT normalized"}</span><span>Pine v5 subset</span><span>AI context ready</span></div><span>UTC · Data for analysis only</span></footer>
       <WorkspaceSettingsModal
         open={settingsOpen}
         tree={layoutTree}
@@ -2056,6 +2141,8 @@ export function TradingWorkspace() {
         onClose={() => setSettingsOpen(false)}
         onTogglePanel={toggleWorkspacePanel}
         onFeatures={commitUserFeatures}
+        onPreset={(name) => commitWorkspacePreset(name)}
+        onReset={() => commitWorkspacePreset("default-desk")}
       />
     </main>
   );

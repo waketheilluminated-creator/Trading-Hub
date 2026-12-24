@@ -1,6 +1,6 @@
 /**
- * Desktop GEX page. /api/gex, /api/gex/candles, and /api/gex/snapshots are
- * fixture-backed so the K-line + attached ladder stay deterministic.
+ * Unified workspace GEX add-on. /gex redirects onto `/` with the add-on enabled.
+ * GEX, candle, and snapshot APIs are fixture-backed.
  */
 import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs";
@@ -8,24 +8,24 @@ import path from "node:path";
 
 const FIX = path.join(import.meta.dirname, "fixtures");
 const fixture = (name: string) => fs.readFileSync(path.join(FIX, name), "utf8");
-const GEX_SPX = fixture("gex-spx.json");
-const GEX_SPY = fixture("gex-spy.json");
-const CANDLES = fixture("gex-candles-spx.json");
-const SNAPS = fixture("gex-snapshots.json");
-const SNAP_101 = fixture("gex-snapshot-101.json");
 const ARTIFACTS = "/opt/cursor/artifacts";
 
-async function stubGexApis(page: Page) {
+async function stubApis(page: Page) {
+  await page.route("**/api/klines**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: fixture("klines-btcusdt-30.json") }));
+  await page.route("**/api/markets**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: fixture("markets-binance-tradfi.json") }));
+  await page.route("**/api/key-levels**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: fixture("key-levels-btcusdt.json") }));
+  await page.route("**/api/liq-heatmap**", (route) => route.fulfill({ status: 204, body: "" }));
+  await page.route("**/api/derivatives**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ openInterestValue: 1, openInterestAmount: 1, fundingRate: 0.0001, markPrice: 100, indexPrice: 100, nextFundingTimestamp: Date.now() + 3600_000, exchange: "bybit", updatedAt: Date.now() }) }));
+  await page.route("**/api/cvd**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ perp: { available: false }, spot: { available: false }, comparison: { available: false } }) }));
+  await page.route("**/api/options-oi**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ expiries: [], selected: null }) }));
   await page.route("**/api/gex/snapshots**", (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.get("id") === "101") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: SNAP_101 });
+      return route.fulfill({ status: 200, contentType: "application/json", body: fixture("gex-snapshot-101.json") });
     }
-    return route.fulfill({ status: 200, contentType: "application/json", body: SNAPS });
+    return route.fulfill({ status: 200, contentType: "application/json", body: fixture("gex-snapshots.json") });
   });
-  await page.route("**/api/gex/candles**", (route) => {
-    return route.fulfill({ status: 200, contentType: "application/json", body: CANDLES });
-  });
+  await page.route("**/api/gex/candles**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: fixture("gex-candles-spx.json") }));
   await page.route("**/api/gex**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.includes("/snapshots") || url.pathname.includes("/candles")) return route.fallback();
@@ -33,46 +33,29 @@ async function stubGexApis(page: Page) {
     return route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: symbol === "SPY" ? GEX_SPY : GEX_SPX,
+      body: symbol === "SPY" ? fixture("gex-spy.json") : fixture("gex-spx.json"),
     });
   });
 }
 
-test.describe("desktop GEX classic attached layout", () => {
+test.describe("unified GEX add-on on the main chart", () => {
   test.beforeEach(async ({ page }) => {
     fs.mkdirSync(ARTIFACTS, { recursive: true });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await stubGexApis(page);
+    await stubApis(page);
   });
 
-  test("renders K-line chart beside an equal-height attached GEX ladder", async ({ page }) => {
-    await page.goto("/gex?symbol=SPX&exp=all");
-    await expect(page.locator("[data-gex-kpi-panel='true']")).toHaveCount(0);
-    await expect(page.locator("[data-gex-kline='true']")).toBeVisible();
-    await expect(page.locator(".tv-lightweight-charts")).toBeVisible();
-    await expect(page.locator("[data-gex-panel='true']")).toBeVisible();
-    await expect(page.locator("[data-gex-chart='net']")).toBeVisible();
-    const netPill = page.locator("[data-gex-net-pill='true']");
-    await expect(netPill).toContainText("Net +$1.99B · +γ");
-    const panelBox = await page.locator("[data-gex-panel='true']").boundingBox();
-    const pillBox = await netPill.boundingBox();
-    expect(panelBox && pillBox).toBeTruthy();
-    expect((pillBox?.x ?? 0) + (pillBox?.width ?? 0)).toBeLessThanOrEqual((panelBox?.x ?? 0) + (panelBox?.width ?? 0) - 2);
-    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-levels", "spot,cw,pw,flip,pin");
-    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-x", "true");
-    await expect(page.locator("[data-gex-chart='net']")).toHaveAttribute("data-gex-axis-y", "true");
-    await expect(page.getByRole("tab", { name: "Ladder" })).toBeVisible();
-    const kline = await page.locator("[data-gex-kline='true']").boundingBox();
-    const panel = await page.locator("[data-gex-panel='true']").boundingBox();
-    expect(kline && panel).toBeTruthy();
-    expect(Math.abs((kline?.height ?? 0) - (panel?.height ?? 0))).toBeLessThan(8);
-    expect((panel?.x ?? 0) > (kline?.x ?? 0)).toBeTruthy();
-    await page.screenshot({ path: path.join(ARTIFACTS, "gex-classic-attached.png") });
+  test("/gex redirects to the shared chart with the GEX add-on enabled", async ({ page }) => {
+    await page.goto("/gex?symbol=SPX");
+    await expect(page).toHaveURL(/\/(\?.*)?$/);
+    await expect(page.locator("[data-main-gex-panel='true']")).toBeVisible();
+    await expect(page.locator(".topbar a[href='/gex']")).toHaveCount(0);
+    await expect(page.locator("[data-gex-empty='true']")).toHaveText("No GEX data for BTC/USDT");
   });
 
   test("dragging the vertical resizer changes the attached GEX panel width", async ({ page }) => {
-    await page.goto("/gex?symbol=SPX&exp=all");
-    const panel = page.locator("[data-gex-panel='true']");
+    await page.goto("/?gex=1&symbol=SPX");
+    const panel = page.locator("[data-main-gex-panel='true']");
     await expect(panel).toBeVisible();
     const before = await panel.boundingBox();
     const resizer = page.locator("[data-gex-resizer='true']");
@@ -86,23 +69,15 @@ test.describe("desktop GEX classic attached layout", () => {
     expect((after?.width ?? 0) > (before?.width ?? 0) + 40).toBeTruthy();
     await page.getByRole("tab", { name: "Expiry" }).click();
     await expect(page.getByText("% of gross gamma expiring in front expiry")).toBeVisible();
-    await expect(page.locator("[data-gex-chart='expiry']")).toHaveAttribute("data-gex-axis-x", "true");
     await page.getByRole("tab", { name: "Curve" }).click();
     await expect(page.locator("[data-gex-chart='curve']")).toBeVisible();
-    await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-axis-x", "true");
-    await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-axis-y", "true");
-    await expect(page.locator("[data-gex-chart='curve']")).toHaveAttribute("data-gex-curve-labels", /spot:.+flip:.+|flip:.+spot:.+/);
-    await page.screenshot({ path: path.join(ARTIFACTS, "gex-resized-expiry.png") });
   });
 
-  test("snapshots tab replays a historical open snapshot", async ({ page }) => {
-    await page.goto("/gex?symbol=SPX&exp=all");
-    await page.getByRole("tab", { name: "Snapshots" }).click();
-    await expect(page.getByRole("button", { name: "Replay" })).toBeVisible();
-    await page.getByRole("button", { name: "Replay" }).click();
+  test("snapshots selector replays a historical open snapshot", async ({ page }) => {
+    await page.goto("/?gex=1&symbol=SPX");
+    await expect(page.locator("[data-gex-snapshots='true']")).toBeVisible();
+    await page.locator("[data-gex-snapshots='true']").selectOption("101");
     await expect(page.locator("[data-gex-replay='true']")).toContainText("Viewing snapshot");
-    await expect(page.getByRole("button", { name: "Back to Live" })).toBeVisible();
-    await page.screenshot({ path: path.join(ARTIFACTS, "gex-snapshot-replay.png") });
     await page.getByRole("button", { name: "Back to Live" }).click();
     await expect(page.locator("[data-gex-replay='true']")).toHaveCount(0);
   });

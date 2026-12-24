@@ -33,7 +33,7 @@ export function GexNetPill({ bucket }: { bucket: GexBucket | null }) {
   const positive = bucket.regime !== "negative";
   return (
     <span className={`gex-net-pill${positive ? " is-pos" : " is-neg"}`} data-gex-net-pill="true">
-      {netRegimeLabel(bucket.netGex, bucket.regime)}
+      {netRegimeLabel(bucket.netGex)}
     </span>
   );
 }
@@ -48,7 +48,7 @@ function drawPill(
 ) {
   ctx.font = "11px -apple-system, BlinkMacSystemFont, Trebuchet MS, sans-serif";
   const textW = ctx.measureText(label).width + 10;
-  const left = Math.min(x, maxRight - textW);
+  const left = Math.max(4, Math.min(x, maxRight - textW));
   ctx.fillStyle = color;
   ctx.fillRect(left, y - 8, textW, 16);
   ctx.fillStyle = "#000";
@@ -94,7 +94,7 @@ export function GexLadder({
       ctx.fillStyle = COLORS.bg;
       ctx.fillRect(0, 0, width, height);
 
-      const pad = { top: 10, right: 92, bottom: 24, left: 46 };
+      const pad = { top: 10, right: 124, bottom: 24, left: 46 };
       const plotW = width - pad.left - pad.right;
       const plotH = height - pad.top - pad.bottom;
       const midX = pad.left + plotW / 2;
@@ -232,7 +232,7 @@ export function GexLadder({
       for (const item of stacked) {
         const level = rawLevels.find((entry) => entry.id === item.id);
         if (!level) continue;
-        drawPill(ctx, pad.left + plotW + 4, item.y, item.label, level.color, width - 4);
+        drawPill(ctx, pad.left + plotW + 6, item.y, item.label, level.color, width - 6);
       }
 
       wrap.dataset.gexAxisX = "true";

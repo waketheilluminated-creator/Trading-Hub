@@ -77,11 +77,12 @@ test.describe("desktop tiling workspace", () => {
     await expect(page.locator(".chart-toolbar")).toBeVisible();
     for (const selector of [".topbar", ".left-rail", ".chart-toolbar", '[data-panel-id="chart"]', '[data-panel-id="pine"]', '[data-panel-id="advanced"]', '[data-panel-id="alerts"]']) {
       const border = await page.locator(selector).first().evaluate((node) => getComputedStyle(node).borderTopWidth);
-      expect(Number.parseFloat(border)).toBeGreaterThanOrEqual(1.5);
+      expect(Number.parseFloat(border)).toBeGreaterThanOrEqual(1);
+      expect(Number.parseFloat(border)).toBeLessThanOrEqual(1.5);
     }
     await page.screenshot({ path: path.join(ARTIFACTS, "tiling-default-desk-v2.png"), fullPage: true });
 
-    await page.getByTestId("layout-menu-button").click();
+    await page.locator("[data-settings-button='true']").click();
     await page.locator('[data-layout-preset="pure-chart"]').click();
     await expect(page.locator('[data-testid="tile-panel"]')).toHaveCount(1);
     const chart = await page.locator('[data-panel-id="chart"]').boundingBox();
@@ -94,10 +95,11 @@ test.describe("desktop tiling workspace", () => {
 
   test("adding a panel from the layout menu tiles it cleanly", async ({ page }) => {
     await openWorkspace(page);
-    await page.getByTestId("layout-menu-button").click();
+    await page.locator("[data-settings-button='true']").click();
     await page.locator('[data-layout-preset="pure-chart"]').click();
-    await page.getByTestId("layout-menu-button").click();
+    await page.locator("[data-settings-button='true']").click();
     await page.locator('[data-panel-toggle="alerts"]').click();
+    await page.getByRole("button", { name: "Close settings", exact: true }).click();
     await expect(page.locator('[data-panel-id="alerts"]')).toBeVisible();
     const host = await page.getByTestId("tile-workspace").boundingBox();
     assertFlush(await panelBoxes(page), host!);
@@ -168,8 +170,7 @@ test.describe("desktop tiling workspace", () => {
     const chart = await page.locator('[data-panel-id="chart"]').boundingBox();
     expect(chart!.height).toBeGreaterThan((host!.height ?? 0) * 0.85);
 
-    await page.getByTestId("layout-menu-button").click();
-    await page.locator('[data-panel-toggle="ai"]').click();
+    await page.locator(".ai-button").click();
     await expect(page.locator('[data-panel-id="ai"]')).toBeVisible();
     const beforeReload = (await panelBoxes(page)).map((box) => box.id).sort();
     await page.reload();

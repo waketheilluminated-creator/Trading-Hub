@@ -68,6 +68,6 @@ test("workspace applies the tick-based priceFormat on symbol/venue switch and fo
   assert.match(src, /\/api\/market-meta\?exchange=\$\{activeVenue\}/);
   assert.match(src, /H \{fmtPrice\(last\?\.high/);
   assert.match(src, /precision=\{pricePrecision\}/);
-  assert.match(src, /\[symbol, interval, chartVenue, barCount, historyRetry\]/);
+  assert.match(src, /\[symbol, interval, chartVenue, barCount, historyRetry, usCash\]/);
   assert.deepEqual([1, 2, 3, 4, 5, 9].map(historyRetryDelayMs), [3000, 6000, 12000, 24000, 30000, 30000]);
 });

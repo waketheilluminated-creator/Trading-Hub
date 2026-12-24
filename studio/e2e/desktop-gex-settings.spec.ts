@@ -121,7 +121,8 @@ test.describe("desktop settings GEX attach", () => {
     await page.getByText("TSLAUSDT").first().click();
     const panel = page.locator("[data-main-gex-panel='true']");
     await expect(panel.locator("[data-gex-empty='true']")).toHaveCount(0);
-    await expect(panel.locator("[data-gex-net-pill='true']")).toContainText("Net +$1.99B · +γ");
+    await expect(panel.locator("[data-gex-net-pill='true']")).toContainText("+$1.99B");
+    await expect(panel.locator("[data-gex-net-pill='true']")).not.toContainText("γ");
     await expect(panel.getByRole("button", { name: "SPX" })).toHaveCount(0);
     await expect(panel.getByLabel("GEX ticker")).toHaveCount(0);
     expect(gexSymbols).toContain("TSLA");

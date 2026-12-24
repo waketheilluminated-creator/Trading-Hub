@@ -280,7 +280,7 @@ test("keeps the heatmap toggle independent and off until the user enables it", (
   assert.match(workspace, /LiqHeatmapPrimitive/);
   assert.match(workspace, /loadLiqHeatmapBands\(symbol, fetch, \{ sample \}\)/);
   assert.match(workspace, /liqSample/);
-  assert.match(workspace, /if \(!showLiqHeatmap\) return;/);
+  assert.match(workspace, /if \(!showLiqHeatmap \|\| usCash\) return;/);
   assert.match(workspace, /liqSymbolsMatch\(liqModel\.symbol, symbol\)/);
   assert.doesNotMatch(primitive, /layoutSeparatedWalls|market-depth/);
   assert.match(primitive, /priceToCoordinate/);
