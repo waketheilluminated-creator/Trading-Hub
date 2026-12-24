@@ -846,6 +846,10 @@ html.theme-light .tile-panel {
 html.theme-light .tile-panel-header {
     border-bottom: 2px solid #384351
 }
+html.theme-light .chart-gex-split .gex-rail {
+    background: #fbfbfb;
+    color: #393939
+}
 html.theme-light .tile-splitter:hover, html.theme-light .tile-splitter:focus-visible {
     background: rgba(32, 141, 77, 0.72);
     box-shadow: 0 0 0 1px #208d4d
@@ -1043,4 +1047,196 @@ html.theme-light .nf-empty, html.theme-light .nf-error {
 html.theme-light .nf-toast {
     color: #fbfbfb;
     background: #191919
+}
+html.theme-light .gex-shell {
+    background: #fbfbfb;
+    color: #393939
+}
+html.theme-light .gex-header {
+    background: #fbfbfb;
+    border-bottom: 1px solid #e6e6e6
+}
+html.theme-light .gex-news-btn {
+    color: #393939;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .gex-chip {
+    color: #515151;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .gex-chip.is-active {
+    color: #fbfbfb;
+    background: #191919;
+    border-color: #191919
+}
+html.theme-light .gex-ticker-input {
+    color: #393939;
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .gex-seg {
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .gex-seg button {
+    color: #515151
+}
+html.theme-light .gex-seg button.is-active {
+    color: #fbfbfb;
+    background: #191919
+}
+html.theme-light .gex-snap-select select {
+    color: #393939;
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .gex-asof {
+    color: #515151
+}
+html.theme-light .gex-replay-banner {
+    color: #fbfbfb;
+    background: #eb8c00
+}
+html.theme-light .gex-replay-banner button {
+    color: #fbfbfb;
+    background: #191919
+}
+html.theme-light .gex-kpi {
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .gex-kpi span {
+    color: #515151
+}
+html.theme-light .gex-kpi strong {
+    color: #393939
+}
+html.theme-light .gex-kpi em {
+    color: #515151
+}
+html.theme-light .gex-kpi em.is-pos, html.theme-light .gex-kpi strong.is-pos, html.theme-light .gex-tag.is-pos {
+    color: #089981
+}
+html.theme-light .gex-kpi em.is-neg, html.theme-light .gex-kpi strong.is-neg, html.theme-light .gex-tag.is-neg {
+    color: #dc0e1f
+}
+html.theme-light .gex-kpi strong.is-flip {
+    color: #eb8c00
+}
+html.theme-light .gex-kpi strong.is-pin, html.theme-light .gex-tag.is-pin {
+    color: #9c27b0
+}
+html.theme-light .gex-kpi em.is-pos {
+    background: rgba(8, 153, 129, 0.15)
+}
+html.theme-light .gex-kpi em.is-neg {
+    background: rgba(220, 14, 31, 0.15)
+}
+html.theme-light .gex-layout {
+    background: #fbfbfb
+}
+html.theme-light .gex-kline {
+    background: #fbfbfb
+}
+html.theme-light .gex-fallback {
+    color: #eb8c00
+}
+html.theme-light .gex-chart-wrap {
+    background: #fbfbfb
+}
+html.theme-light .gex-tooltip {
+    color: #393939;
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .gex-caption {
+    color: #515151
+}
+html.theme-light .gex-resizer::before {
+    background: #e6e6e6
+}
+html.theme-light .gex-rail {
+    background: #fbfbfb
+}
+html.theme-light .gex-collapse, html.theme-light .gex-expand {
+    color: #393939;
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .ws-settings-scrim {
+    background: rgba(251, 251, 251, 0.55)
+}
+html.theme-light .ws-settings-modal {
+    color: #393939;
+    background: #f3f3f3;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .ws-settings-modal header button {
+    color: #393939;
+    border: 1px solid #e6e6e6
+}
+html.theme-light .ws-settings-kicker {
+    color: #515151
+}
+html.theme-light .ws-settings-foot a {
+    color: #114b9d
+}
+html.theme-light .gex-rail-tabs {
+    border-bottom: 1px solid #e6e6e6
+}
+html.theme-light .gex-rail-tabs button {
+    color: #515151
+}
+html.theme-light .gex-rail-tabs button.is-active {
+    color: #191919;
+    border-bottom-color: #191919
+}
+html.theme-light .gex-table th {
+    color: #515151;
+    background: #fbfbfb
+}
+html.theme-light .gex-table td {
+    border-bottom: 1px solid #ececec
+}
+html.theme-light .gex-table tr.is-hover {
+    background: #ececec
+}
+html.theme-light .gex-table tr.is-spot {
+    outline: 1px solid #003eeb
+}
+html.theme-light .gex-split-mini .is-pos {
+    background: #089981
+}
+html.theme-light .gex-split-mini .is-neg {
+    background: #dc0e1f
+}
+html.theme-light .gex-expiry-note {
+    color: #515151
+}
+html.theme-light .gex-expiry-row {
+    color: #393939;
+    border-bottom: 1px solid #ececec
+}
+html.theme-light .gex-expiry-row:hover, html.theme-light .gex-expiry-row.is-active {
+    background: #ececec
+}
+html.theme-light .gex-expiry-bar {
+    background: #f3f3f3
+}
+html.theme-light .gex-snaps h3 {
+    color: #515151
+}
+html.theme-light .gex-snap-row button {
+    color: #fbfbfb;
+    background: #191919
+}
+html.theme-light .gex-empty, html.theme-light .gex-error {
+    color: #515151
+}
+html.theme-light .gex-error {
+    color: #dc0e1f
+}
+html.theme-light .nf-gex-btn {
+    color: #393939;
+    border: 1px solid #e6e6e6
 }
