@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { THEME_BOOTSTRAP_SCRIPT, THEME_LIGHT_CLASS, THEME_STORAGE_KEY, parseTheme, readStoredTheme, writeStoredTheme } from "../lib/theme.ts";
-import { candleThemeOptions, chartPalette, chartThemeOptions } from "../lib/chart-theme.ts";
+import { candleThemeOptions, chartPalette, chartThemeOptions, gexCanvasPalette } from "../lib/chart-theme.ts";
 import { buildLightTheme } from "../tools/gen-light-theme.mjs";
 import { hasColor, lightenForLightTheme, rgbToHsl } from "../lib/theme-colors.js";
 
@@ -73,6 +73,19 @@ test("light chart palette is readable on white and differs from dark", () => {
   assert.equal(chartThemeOptions("light").crosshair.vertLine.labelBackgroundColor, light.crosshairLabel);
   assert.equal(candleThemeOptions("light").wickDownColor, light.down);
   assert.deepEqual(chartPalette("bogus"), dark);
+});
+
+test("GEX canvas palette follows the active theme instead of staying pitch-black", () => {
+  const dark = gexCanvasPalette("dark");
+  const light = gexCanvasPalette("light");
+  assert.equal(dark.bg, "#0B0E11");
+  assert.equal(light.bg, "#FFFFFF");
+  assert.notEqual(light.bg, dark.bg);
+  assert.equal(light.muted, "#475569");
+  assert.equal(light.spot, "#0F172A");
+  assert.equal(light.pos, "#059669");
+  assert.equal(light.neg, "#DC2626");
+  assert.deepEqual(gexCanvasPalette("bogus"), dark);
 });
 
 test("colour mapping turns dark surfaces light and light text dark", () => {

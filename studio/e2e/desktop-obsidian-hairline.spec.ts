@@ -130,6 +130,15 @@ test.describe("obsidian hairline desktop chrome", () => {
     expect(tabsBox && panelBox).toBeTruthy();
     expect(tabsBox!.x + tabsBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width + 1);
     await expect(panel.locator("[data-gex-level-legend='true']")).toBeVisible();
+    const gexChart = panel.locator("[data-gex-chart='net']");
+    await expect(gexChart).toHaveAttribute("data-gex-axis-ticks", /\$205\.18M$/);
+    const tickBoxes = (await gexChart.getAttribute("data-gex-tick-boxes") ?? "").split("|").filter(Boolean).map((part) => {
+      const [, left, right] = part.split(":");
+      return { left: Number(left), right: Number(right) };
+    });
+    for (let i = 1; i < tickBoxes.length; i += 1) {
+      expect(tickBoxes[i].left).toBeGreaterThanOrEqual(tickBoxes[i - 1].right + 8 - 0.2);
+    }
 
     const chartBefore = await page.locator('[data-panel-id="chart"]').boundingBox();
     const pineBefore = await page.locator('[data-panel-id="pine"]').boundingBox();

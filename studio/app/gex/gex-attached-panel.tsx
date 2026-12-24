@@ -3,8 +3,9 @@
 import { useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { GexBucket, GexBucketId, GexPayload } from "@/lib/gex/calc.ts";
 import { formatGexUsd, formatOi, formatStrike } from "@/lib/gex/format.ts";
+import { mapGexMagnitude } from "@/lib/gex/scale.ts";
 import type { PriceToY } from "./gex-candles";
-import { GexCurve, GexExpiryChart, GexLadder, GexNetPill, type GexLadderMode } from "./gex-chart";
+import { GexCurve, GexExpiryChart, GexLadder, GexNetPill, GexScaleToggle, useGexScaleMode, type GexLadderMode } from "./gex-chart";
 
 const EXPIRIES: Array<{ id: GexBucketId; label: string }> = [
   { id: "0dte", label: "0DTE" },
@@ -46,6 +47,7 @@ export function GexAttachedPanel({
 }) {
   const [tab, setTab] = useState<PanelTab>("ladder");
   const [ladderMode, setLadderMode] = useState<GexLadderMode>("net");
+  const [scaleMode, setScaleMode] = useGexScaleMode();
   const [hoverStrike, setHoverStrike] = useState<number | null>(null);
 
   const expiry = session.expiry;
@@ -129,10 +131,11 @@ export function GexAttachedPanel({
                   <button type="button" className={ladderMode === "split" ? "is-active" : ""} onClick={() => setLadderMode("split")}>Call/Put Split</button>
                 </div>
               ) : null}
+              {tab === "ladder" || tab === "strikes" || tab === "expiry" ? <GexScaleToggle mode={scaleMode} onChange={setScaleMode} /> : null}
             </div>
             {error ? <p className="gex-error" role="alert">{error}</p> : null}
             {tab === "ladder" && bucket ? (
-              <GexLadder bucket={bucket} mode={ladderMode} highlightStrike={hoverStrike} priceToY={syncPrices ? priceToY : null} scaleTick={syncPrices ? 1 : 0} onHoverStrike={setHoverStrike} />
+              <GexLadder bucket={bucket} mode={ladderMode} scaleMode={scaleMode} highlightStrike={hoverStrike} priceToY={syncPrices ? priceToY : null} scaleTick={syncPrices ? 1 : 0} onHoverStrike={setHoverStrike} />
             ) : null}
             {tab === "strikes" ? (
               <div className="gex-table-wrap">
@@ -145,7 +148,7 @@ export function GexAttachedPanel({
                         <tr key={row.strike} className={nearestStrike === row.strike ? "is-spot" : ""}>
                           <td>{formatStrike(row.strike)}</td>
                           <td>{formatGexUsd(row.netGex)}</td>
-                          <td><span className="gex-inline"><b style={{ width: `${(Math.abs(row.netGex) / maxNet) * 50}%`, marginLeft: row.netGex >= 0 ? "50%" : `${50 - (Math.abs(row.netGex) / maxNet) * 50}%`, background: row.netGex >= 0 ? "#0ECB81" : "#F6465D" }} /></span></td>
+                          <td><span className="gex-inline"><b style={{ width: `${mapGexMagnitude(Math.abs(row.netGex), maxNet, scaleMode) * 100}%`, marginLeft: 0, background: row.netGex >= 0 ? "#0ECB81" : "#F6465D" }} /></span></td>
                           <td>{formatOi(row.callOi)}</td>
                           <td>{formatOi(row.putOi)}</td>
                         </tr>
@@ -158,7 +161,7 @@ export function GexAttachedPanel({
             {tab === "expiry" && bucket ? (
               <div className="gex-expiry">
                 <p className="gex-expiry-note">{(bucket.byExpiry[0]?.sharePct ?? 0).toFixed(1)}% of gross gamma expiring in front expiry</p>
-                <GexExpiryChart bucket={bucket} />
+                <GexExpiryChart bucket={bucket} scaleMode={scaleMode} />
               </div>
             ) : null}
             {tab === "curve" && bucket ? <GexCurve bucket={bucket} /> : null}

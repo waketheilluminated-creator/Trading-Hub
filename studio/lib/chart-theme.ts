@@ -59,3 +59,59 @@ export function candleThemeOptions(theme: ThemeName) {
   const p = chartPalette(theme);
   return { upColor: p.up, downColor: p.down, wickUpColor: p.up, wickDownColor: p.down };
 }
+
+export type GexCanvasPalette = {
+  bg: string;
+  muted: string;
+  grid: string;
+  axis: string;
+  baseline: string;
+  pos: string;
+  neg: string;
+  posFill: string;
+  negFill: string;
+  spot: string;
+  flip: string;
+  pin: string;
+  hover: string;
+  ink: string;
+};
+
+const GEX_CANVAS: Record<ThemeName, GexCanvasPalette> = {
+  dark: {
+    bg: "#0B0E11",
+    muted: "#848E9C",
+    grid: "rgba(255,255,255,0.035)",
+    axis: "rgba(255,255,255,0.06)",
+    baseline: "rgba(255,255,255,0.14)",
+    pos: "#0ECB81",
+    neg: "#F6465D",
+    posFill: "rgba(14,203,129,0.88)",
+    negFill: "rgba(246,70,93,0.88)",
+    spot: "#EAECEF",
+    flip: "#848E9C",
+    pin: "#5E6673",
+    hover: "rgba(255,255,255,0.05)",
+    ink: "#EAECEF",
+  },
+  light: {
+    bg: "#FFFFFF",
+    muted: "#475569",
+    grid: "rgba(15,23,42,0.06)",
+    axis: "rgba(15,23,42,0.10)",
+    baseline: "rgba(15,23,42,0.18)",
+    pos: "#059669",
+    neg: "#DC2626",
+    posFill: "rgba(5,150,105,0.88)",
+    negFill: "rgba(220,38,38,0.88)",
+    spot: "#0F172A",
+    flip: "#475569",
+    pin: "#64748B",
+    hover: "rgba(15,23,42,0.05)",
+    ink: "#0F172A",
+  },
+};
+
+export function gexCanvasPalette(theme: ThemeName): GexCanvasPalette {
+  return GEX_CANVAS[theme === "light" ? "light" : "dark"];
+}

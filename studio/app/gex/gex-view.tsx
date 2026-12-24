@@ -5,8 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import type { GexBucket, GexBucketId, GexPayload } from "@/lib/gex/calc.ts";
 import type { GexCandle, GexCandleInterval } from "@/lib/gex/candles.ts";
 import { formatEtDateTime, formatEtStamp, formatGexUsd, formatOi, formatSpot, formatStrike } from "@/lib/gex/format.ts";
+import { mapGexMagnitude } from "@/lib/gex/scale.ts";
 import { GexCandles, type PriceToY } from "./gex-candles";
-import { GexCurve, GexExpiryChart, GexLadder, GexNetPill, type GexLadderMode } from "./gex-chart";
+import { GexCurve, GexExpiryChart, GexLadder, GexNetPill, GexScaleToggle, useGexScaleMode, type GexLadderMode } from "./gex-chart";
 
 const PRESETS = ["SPX", "SPY", "QQQ", "NVDA", "TSLA", "AAPL", "META", "AMD"] as const;
 const EXPIRIES: Array<{ id: GexBucketId; label: string }> = [
@@ -78,6 +79,7 @@ export function GexView() {
   const [expiry, setExpiry] = useState<GexBucketId>("all");
   const [interval, setInterval] = useState<GexCandleInterval>("1h");
   const [ladderMode, setLadderMode] = useState<GexLadderMode>("net");
+  const [scaleMode, setScaleMode] = useGexScaleMode();
   const [tab, setTab] = useState<PanelTab>("ladder");
   const [panelWidth, setPanelWidth] = useState(DEFAULT_PANEL);
   const [collapsed, setCollapsed] = useState(false);
@@ -365,11 +367,12 @@ export function GexView() {
                 <button type="button" className={ladderMode === "split" ? "is-active" : ""} onClick={() => setLadderMode("split")}>Call/Put Split</button>
               </div>
             ) : null}
+            {tab === "ladder" || tab === "strikes" || tab === "expiry" ? <GexScaleToggle mode={scaleMode} onChange={setScaleMode} /> : null}
             <GexNetPill bucket={bucket} />
           </div>
 
           {tab === "ladder" && bucket ? (
-            <GexLadder bucket={bucket} mode={ladderMode} highlightStrike={hoverStrike} priceToY={alignedPriceToY} scaleTick={scaleTick} onHoverStrike={setHoverStrike} />
+            <GexLadder bucket={bucket} mode={ladderMode} scaleMode={scaleMode} highlightStrike={hoverStrike} priceToY={alignedPriceToY} scaleTick={scaleTick} onHoverStrike={setHoverStrike} />
           ) : null}
 
           {tab === "strikes" ? (
@@ -387,7 +390,7 @@ export function GexView() {
                         <td>{formatGexUsd(row.netGex)}</td>
                         <td>
                           <span className="gex-inline">
-                            <b style={{ width: `${(Math.abs(row.netGex) / maxNet) * 50}%`, marginLeft: row.netGex >= 0 ? "50%" : `${50 - (Math.abs(row.netGex) / maxNet) * 50}%`, background: row.netGex >= 0 ? "#089981" : "#F23645" }} />
+                            <b style={{ width: `${mapGexMagnitude(Math.abs(row.netGex), maxNet, scaleMode) * 100}%`, marginLeft: 0, background: row.netGex >= 0 ? "#089981" : "#F23645" }} />
                           </span>
                         </td>
                         <td>{formatOi(row.callOi)}</td>
@@ -403,7 +406,7 @@ export function GexView() {
           {tab === "expiry" && bucket ? (
             <div className="gex-expiry">
               <p className="gex-expiry-note">{frontShare.toFixed(1)}% of gross gamma expiring in front expiry</p>
-              <GexExpiryChart bucket={bucket} />
+              <GexExpiryChart bucket={bucket} scaleMode={scaleMode} />
             </div>
           ) : null}
 

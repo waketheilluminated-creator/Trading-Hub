@@ -8,6 +8,7 @@ const GLOBALS = readFileSync(new URL("../app/globals.css", import.meta.url), "ut
 const WORKSPACE = readFileSync(new URL("../app/trading-workspace.tsx", import.meta.url), "utf8");
 const GEX_PANEL = readFileSync(new URL("../app/gex/gex-attached-panel.tsx", import.meta.url), "utf8");
 const GEX_CHART = readFileSync(new URL("../app/gex/gex-chart.tsx", import.meta.url), "utf8");
+const CHART_THEME = readFileSync(new URL("../lib/chart-theme.ts", import.meta.url), "utf8");
 
 test("DESIGN.md locks the Obsidian Hairline desktop tokens", () => {
   for (const token of [
@@ -74,8 +75,9 @@ test("workspace keeps a single GEX entry and a quiet delayed-feed badge", () => 
   assert.doesNotMatch(WORKSPACE, /marketStatus\.notice && candles\.length > 0 && <div className="market-banner"/);
   assert.match(GEX_PANEL, /data-gex-panel-header="true"/);
   assert.match(GEX_PANEL, /Close GEX panel/);
-  assert.match(GEX_CHART, /#0ECB81/);
-  assert.match(GEX_CHART, /#F6465D/);
+  assert.match(GEX_CHART, /gexCanvasPalette/);
+  assert.match(CHART_THEME, /#0ECB81/);
+  assert.match(CHART_THEME, /#F6465D/);
   assert.doesNotMatch(GEX_CHART, /#2962FF/);
   assert.doesNotMatch(GEX_CHART, /#9C27B0/);
 });
