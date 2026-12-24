@@ -1,31 +1,67 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
-import type { GexBucket, GexStrikeRow } from "@/lib/gex/calc.ts";
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { gexCanvasPalette, type GexCanvasPalette } from "@/lib/chart-theme.ts";
+import type { GexBucket, GexExpiryRow, GexStrikeRow } from "@/lib/gex/calc.ts";
 import { formatAxisGex, netRegimeLabel, niceAxisTicks, placeCurveVlineLabels } from "@/lib/gex/chart-layout.ts";
 import { formatGexUsd, formatIv, formatOi, formatStrike } from "@/lib/gex/format.ts";
+import {
+  formatAxisGexMagnitude,
+  formatExpiryDteLabel,
+  gexMagnitudeTicks,
+  mapGexMagnitude,
+  thinLinearTicks,
+  GEX_SCALE_EVENT,
+  GEX_SCALE_STORAGE_KEY,
+  parseGexScaleMode,
+  readStoredGexScale,
+  writeStoredGexScale,
+  type GexScaleMode,
+} from "@/lib/gex/scale.ts";
+import { currentDocumentTheme, subscribeTheme, type ThemeName } from "@/lib/theme.ts";
 import type { PriceToY } from "./gex-candles";
 
 export type GexLadderMode = "net" | "split";
 
 type Hover = { x: number; y: number; row: GexStrikeRow } | null;
 
-const COLORS = {
-  bg: "#0B0E11",
-  muted: "#848E9C",
-  grid: "rgba(255,255,255,0.035)",
-  axis: "rgba(255,255,255,0.06)",
-  pos: "#0ECB81",
-  neg: "#F6465D",
-  spot: "#EAECEF",
-  flip: "#848E9C",
-  pin: "#5E6673",
-  hover: "rgba(255,255,255,0.05)",
-  ink: "#EAECEF",
-};
-
 function maxAbs(values: number[]): number {
   return Math.max(1, ...values.map((value) => Math.abs(value)));
+}
+
+function useGexTheme(): ThemeName {
+  return useSyncExternalStore(subscribeTheme, currentDocumentTheme, (): ThemeName => "dark");
+}
+
+function subscribeGexScale(onChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== GEX_SCALE_STORAGE_KEY) return;
+    onChange();
+  };
+  window.addEventListener(GEX_SCALE_EVENT, onChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(GEX_SCALE_EVENT, onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function useGexScaleMode(): [GexScaleMode, (mode: GexScaleMode) => void] {
+  const scaleMode = useSyncExternalStore(
+    subscribeGexScale,
+    () => readStoredGexScale(window.localStorage),
+    (): GexScaleMode => "log",
+  );
+  const apply = (next: GexScaleMode) => {
+    writeStoredGexScale(window.localStorage, parseGexScaleMode(next));
+    window.dispatchEvent(new Event(GEX_SCALE_EVENT));
+  };
+  return [scaleMode, apply];
+}
+
+function barWidth(absValue: number, scale: number, scaleMode: GexScaleMode, plotW: number): number {
+  return mapGexMagnitude(absValue, scale, scaleMode) * Math.max(0, plotW - 4);
 }
 
 export function GexNetPill({ bucket }: { bucket: GexBucket | null }) {
@@ -38,9 +74,26 @@ export function GexNetPill({ bucket }: { bucket: GexBucket | null }) {
   );
 }
 
+export function GexScaleToggle({
+  mode,
+  onChange,
+}: {
+  mode: GexScaleMode;
+  onChange: (mode: GexScaleMode) => void;
+}) {
+  return (
+    <div className="gex-seg" role="tablist" aria-label="GEX scale" data-gex-scale-toggle="true">
+      <button type="button" className={mode === "log" ? "is-active" : ""} aria-pressed={mode === "log"} onClick={() => onChange("log")}>Log</button>
+      <span className="gex-scale-sep" aria-hidden="true">|</span>
+      <button type="button" className={mode === "linear" ? "is-active" : ""} aria-pressed={mode === "linear"} onClick={() => onChange("linear")}>Lin</button>
+    </div>
+  );
+}
+
 export function GexLadder({
   bucket,
   mode,
+  scaleMode,
   highlightStrike,
   priceToY,
   scaleTick,
@@ -48,6 +101,7 @@ export function GexLadder({
 }: {
   bucket: GexBucket;
   mode: GexLadderMode;
+  scaleMode: GexScaleMode;
   highlightStrike: number | null;
   priceToY: PriceToY | null;
   scaleTick: number;
@@ -56,6 +110,7 @@ export function GexLadder({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<Hover>(null);
+  const theme = useGexTheme();
   const strikes = [...bucket.strikes].sort((a, b) => b.strike - a.strike);
 
   useEffect(() => {
@@ -63,6 +118,7 @@ export function GexLadder({
     const wrap = wrapRef.current;
     if (!canvas || !wrap) return;
     const draw = () => {
+      const colors = gexCanvasPalette(theme);
       const rect = wrap.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       const width = Math.max(220, Math.floor(rect.width));
@@ -74,13 +130,13 @@ export function GexLadder({
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = COLORS.bg;
+      ctx.fillStyle = colors.bg;
       ctx.fillRect(0, 0, width, height);
 
       const pad = { top: 10, right: 16, bottom: 24, left: 46 };
       const plotW = width - pad.left - pad.right;
       const plotH = height - pad.top - pad.bottom;
-      const midX = pad.left + plotW / 2;
+      const zeroX = pad.left;
       const scale = mode === "split"
         ? maxAbs(strikes.flatMap((row) => [row.callGex, row.putGex]))
         : maxAbs(strikes.map((row) => row.netGex));
@@ -92,11 +148,11 @@ export function GexLadder({
         return pad.top + (index / (strikes.length - 1)) * plotH;
       };
 
-      const xTicks = niceAxisTicks(-scale, scale, 5);
-      ctx.strokeStyle = COLORS.grid;
+      const xTicks = gexMagnitudeTicks(scale, scaleMode, plotW);
+      ctx.strokeStyle = colors.grid;
       ctx.lineWidth = 1;
       for (const tick of xTicks) {
-        const x = midX + (tick / scale) * (plotW / 2 - 4);
+        const x = zeroX + barWidth(tick, scale, scaleMode, plotW);
         ctx.beginPath();
         ctx.moveTo(x, pad.top);
         ctx.lineTo(x, pad.top + plotH);
@@ -111,40 +167,43 @@ export function GexLadder({
         )
         : strikes.filter((_, index) => index % Math.max(1, Math.floor(strikes.length / 7)) === 0).map((row) => row.strike);
 
-      ctx.fillStyle = COLORS.muted;
+      ctx.fillStyle = colors.muted;
       ctx.font = "10px ui-monospace, SF Mono, Menlo, Consolas, monospace";
       ctx.textAlign = "right";
       for (const strike of yTicks) {
         const index = strikes.findIndex((row) => row.strike === strike);
         const y = priceToY?.(strike) ?? (index >= 0 ? yOf(strike, index) : null);
         if (y == null || y < pad.top - 2 || y > pad.top + plotH + 2) continue;
-        ctx.strokeStyle = COLORS.grid;
+        ctx.strokeStyle = colors.grid;
         ctx.beginPath();
         ctx.moveTo(pad.left, y);
         ctx.lineTo(pad.left + plotW, y);
         ctx.stroke();
-        ctx.fillStyle = COLORS.muted;
+        ctx.fillStyle = colors.muted;
         ctx.fillText(formatStrike(strike), pad.left - 6, y + 3);
       }
       ctx.textAlign = "left";
 
-      ctx.strokeStyle = COLORS.axis;
+      ctx.strokeStyle = colors.axis;
       ctx.beginPath();
       ctx.moveTo(pad.left, pad.top);
       ctx.lineTo(pad.left, pad.top + plotH);
       ctx.lineTo(pad.left + plotW, pad.top + plotH);
       ctx.stroke();
-      ctx.strokeStyle = "#5E6673";
+      ctx.strokeStyle = colors.baseline;
       ctx.beginPath();
-      ctx.moveTo(midX, pad.top);
-      ctx.lineTo(midX, pad.top + plotH);
+      ctx.moveTo(zeroX, pad.top);
+      ctx.lineTo(zeroX, pad.top + plotH);
       ctx.stroke();
 
-      ctx.fillStyle = COLORS.muted;
+      ctx.fillStyle = colors.muted;
       ctx.textAlign = "center";
       for (const tick of xTicks) {
-        const x = midX + (tick / scale) * (plotW / 2 - 4);
-        ctx.fillText(formatAxisGex(tick), x, height - 8);
+        const x = zeroX + barWidth(tick, scale, scaleMode, plotW);
+        const label = formatAxisGexMagnitude(tick);
+        const labelW = ctx.measureText(label).width;
+        const clampedX = Math.min(Math.max(x, pad.left + labelW / 2), pad.left + plotW - labelW / 2);
+        ctx.fillText(label, clampedX, height - 8);
       }
       ctx.textAlign = "left";
 
@@ -154,22 +213,22 @@ export function GexLadder({
         const nextY = index < strikes.length - 1 ? yOf(strikes[index + 1].strike, index + 1) : y + 8;
         const pitch = Math.max(3, Math.min(14, Math.abs(nextY - y) || 6));
         if (highlightStrike === row.strike || hover?.row.strike === row.strike) {
-          ctx.fillStyle = COLORS.hover;
+          ctx.fillStyle = colors.hover;
           ctx.fillRect(pad.left, y - pitch / 2, plotW, pitch);
         }
         const barH = Math.max(2, pitch - 1);
         if (mode === "split") {
-          const callW = (Math.abs(row.callGex) / scale) * (plotW / 2 - 4);
-          const putW = (Math.abs(row.putGex) / scale) * (plotW / 2 - 4);
-          ctx.fillStyle = "rgba(14,203,129,0.88)";
-          ctx.fillRect(midX, y - barH / 2, callW, barH);
-          ctx.fillStyle = "rgba(246,70,93,0.88)";
-          ctx.fillRect(midX - putW, y - barH / 2, putW, barH);
+          const callW = barWidth(Math.abs(row.callGex), scale, scaleMode, plotW);
+          const putW = barWidth(Math.abs(row.putGex), scale, scaleMode, plotW);
+          const half = Math.max(1, (barH - 1) / 2);
+          ctx.fillStyle = colors.posFill;
+          ctx.fillRect(zeroX, y - barH / 2, callW, half);
+          ctx.fillStyle = colors.negFill;
+          ctx.fillRect(zeroX, y - barH / 2 + half + 1, putW, half);
         } else {
-          const w = (Math.abs(row.netGex) / scale) * (plotW / 2 - 4);
-          ctx.fillStyle = row.netGex >= 0 ? "rgba(14,203,129,0.88)" : "rgba(246,70,93,0.88)";
-          if (row.netGex >= 0) ctx.fillRect(midX, y - barH / 2, w, barH);
-          else ctx.fillRect(midX - w, y - barH / 2, w, barH);
+          const w = barWidth(Math.abs(row.netGex), scale, scaleMode, plotW);
+          ctx.fillStyle = row.netGex >= 0 ? colors.posFill : colors.negFill;
+          ctx.fillRect(zeroX, y - barH / 2, w, barH);
         }
       });
 
@@ -186,11 +245,11 @@ export function GexLadder({
       };
 
       const rawLevels = [
-        { id: "spot", price: bucket.spot, color: COLORS.spot, label: `Spot ${bucket.spot.toFixed(2)}`, dashed: false },
-        { id: "cw", price: bucket.callWall, color: COLORS.pos, label: `CW ${formatStrike(bucket.callWall)}`, dashed: true },
-        { id: "pw", price: bucket.putWall, color: COLORS.neg, label: `PW ${formatStrike(bucket.putWall)}`, dashed: true },
-        { id: "flip", price: bucket.gammaFlip, color: COLORS.flip, label: `Flip ${bucket.gammaFlip != null ? bucket.gammaFlip.toFixed(2) : ""}`, dashed: true },
-        { id: "pin", price: bucket.pinStrike, color: COLORS.pin, label: `Pin ${formatStrike(bucket.pinStrike)}`, dashed: true },
+        { id: "spot", price: bucket.spot, color: colors.spot, label: `Spot ${bucket.spot.toFixed(2)}`, dashed: false },
+        { id: "cw", price: bucket.callWall, color: colors.pos, label: `CW ${formatStrike(bucket.callWall)}`, dashed: true },
+        { id: "pw", price: bucket.putWall, color: colors.neg, label: `PW ${formatStrike(bucket.putWall)}`, dashed: true },
+        { id: "flip", price: bucket.gammaFlip, color: colors.flip, label: `Flip ${bucket.gammaFlip != null ? bucket.gammaFlip.toFixed(2) : ""}`, dashed: true },
+        { id: "pin", price: bucket.pinStrike, color: colors.pin, label: `Pin ${formatStrike(bucket.pinStrike)}`, dashed: true },
       ].flatMap((level) => {
         const y = levelY(level.price);
         return y == null ? [] : [{ ...level, y }];
@@ -212,12 +271,18 @@ export function GexLadder({
       wrap.dataset.gexAxisY = "true";
       wrap.dataset.gexLevels = rawLevels.map((level) => level.id).join(",");
       wrap.dataset.gexLevelLabels = rawLevels.map((level) => level.label).join("|");
+      wrap.dataset.gexScale = scaleMode;
+      wrap.dataset.gexZeroX = String(Math.round(zeroX));
+      wrap.dataset.gexPlotLeft = String(Math.round(pad.left));
+      wrap.dataset.gexPlotWidth = String(Math.round(plotW));
+      wrap.dataset.gexAxisTicks = xTicks.map((tick) => formatAxisGexMagnitude(tick)).join("|");
+      wrap.dataset.gexCanvasBg = colors.bg;
     };
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, [bucket, mode, highlightStrike, hover, priceToY, scaleTick, strikes]);
+  }, [bucket, mode, scaleMode, highlightStrike, hover, priceToY, scaleTick, strikes, theme]);
 
   const onMove = (event: MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -277,9 +342,147 @@ export function GexLadder({
   );
 }
 
+function paintCurve(
+  ctx: CanvasRenderingContext2D,
+  bucket: GexBucket,
+  width: number,
+  height: number,
+  colors: GexCanvasPalette,
+  wrap: HTMLDivElement,
+  hover: { price: number; totalNetGex: number } | null,
+) {
+  ctx.fillStyle = colors.bg;
+  ctx.fillRect(0, 0, width, height);
+  const curve = bucket.cumulativeCurve;
+  if (curve.length < 2) return;
+  const pad = { top: 28, right: 14, bottom: 40, left: 64 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const xs = curve.map((point) => point.price);
+  const ys = curve.map((point) => point.totalNetGex);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const maxY = maxAbs(ys);
+  const xOf = (price: number) => pad.left + ((price - minX) / (maxX - minX || 1)) * plotW;
+  const yOf = (value: number) => pad.top + plotH / 2 - (value / maxY) * (plotH / 2 - 4);
+  const zeroY = yOf(0);
+  ctx.fillStyle = colors.posFill.replace("0.88", "0.10");
+  ctx.fillRect(pad.left, pad.top, plotW, Math.max(0, zeroY - pad.top));
+  ctx.fillStyle = colors.negFill.replace("0.88", "0.10");
+  ctx.fillRect(pad.left, zeroY, plotW, Math.max(0, pad.top + plotH - zeroY));
+
+  const xTicks = thinLinearTicks(niceAxisTicks(minX, maxX, 6), minX, maxX, plotW, 42);
+  const yTicks = niceAxisTicks(-maxY, maxY, 5);
+  ctx.strokeStyle = colors.grid;
+  ctx.lineWidth = 1;
+  for (const tick of xTicks) {
+    const x = xOf(tick);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.top);
+    ctx.lineTo(x, pad.top + plotH);
+    ctx.stroke();
+  }
+  ctx.font = "10px ui-monospace, SF Mono, Menlo, Consolas, monospace";
+  ctx.fillStyle = colors.muted;
+  ctx.textAlign = "right";
+  for (const tick of yTicks) {
+    const y = yOf(tick);
+    ctx.strokeStyle = tick === 0 ? colors.baseline : colors.grid;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(pad.left + plotW, y);
+    ctx.stroke();
+    ctx.fillText(formatAxisGex(tick), pad.left - 6, y + 3);
+  }
+  ctx.textAlign = "center";
+  for (const tick of xTicks) {
+    const label = formatStrike(tick);
+    const labelW = ctx.measureText(label).width;
+    const x = Math.min(Math.max(xOf(tick), pad.left + labelW / 2), pad.left + plotW - labelW / 2);
+    ctx.fillText(label, x, height - 18);
+  }
+  ctx.fillStyle = colors.muted;
+  ctx.fillText("Price", pad.left + plotW / 2, height - 6);
+  ctx.save();
+  ctx.translate(12, pad.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center";
+  ctx.fillText("Net GEX ($)", 0, 0);
+  ctx.restore();
+  ctx.textAlign = "left";
+  ctx.strokeStyle = colors.axis;
+  ctx.beginPath();
+  ctx.moveTo(pad.left, pad.top);
+  ctx.lineTo(pad.left, pad.top + plotH);
+  ctx.lineTo(pad.left + plotW, pad.top + plotH);
+  ctx.stroke();
+
+  ctx.beginPath();
+  curve.forEach((point, index) => {
+    const x = xOf(point.price);
+    const y = yOf(point.totalNetGex);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = colors.ink;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  const markers = [
+    { id: "spot", price: bucket.spot, color: colors.spot, text: "Spot" },
+    ...(bucket.gammaFlip != null ? [{ id: "flip", price: bucket.gammaFlip, color: colors.flip, text: "Flip" }] : []),
+  ];
+  for (const marker of markers) {
+    const x = xOf(marker.price);
+    ctx.strokeStyle = marker.color;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.top);
+    ctx.lineTo(x, pad.top + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (hover) {
+    const x = xOf(hover.price);
+    const y = yOf(hover.totalNetGex);
+    ctx.strokeStyle = colors.baseline;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.top);
+    ctx.lineTo(x, pad.top + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = colors.ink;
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const placed = placeCurveVlineLabels(
+    markers.map((marker) => ({ id: marker.id, x: xOf(marker.price), text: marker.text })),
+    { minGap: 40, baseY: 12, stagger: 12 },
+  );
+  ctx.font = "11px ui-monospace, SF Mono, Menlo, Consolas, monospace";
+  for (const label of placed) {
+    const marker = markers.find((item) => item.id === label.id);
+    ctx.fillStyle = marker?.color ?? colors.ink;
+    ctx.textAlign = label.align;
+    ctx.fillText(label.text, label.align === "right" ? label.x - 4 : label.x + 4, label.y);
+  }
+  ctx.textAlign = "left";
+  wrap.dataset.gexCurveLabels = placed.map((label) => `${label.id}:${label.align}:${Math.round(label.y)}`).join(",");
+  wrap.dataset.gexAxisX = "true";
+  wrap.dataset.gexAxisY = "true";
+  wrap.dataset.gexAxisXTitle = "Price";
+  wrap.dataset.gexAxisYTitle = "Net GEX ($)";
+  wrap.dataset.gexXTicks = xTicks.map((tick) => formatStrike(tick)).join("|");
+  wrap.dataset.gexYTicks = yTicks.map((tick) => formatAxisGex(tick)).join("|");
+  wrap.dataset.gexCanvasBg = colors.bg;
+}
+
 export function GexCurve({ bucket }: { bucket: GexBucket }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const theme = useGexTheme();
+  const [hover, setHover] = useState<{ x: number; y: number; price: number; totalNetGex: number } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -297,127 +500,73 @@ export function GexCurve({ bucket }: { bucket: GexBucket }) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = COLORS.bg;
-      ctx.fillRect(0, 0, width, height);
-      const curve = bucket.cumulativeCurve;
-      if (curve.length < 2) return;
-      const pad = { top: 28, right: 14, bottom: 28, left: 58 };
-      const plotW = width - pad.left - pad.right;
-      const plotH = height - pad.top - pad.bottom;
-      const xs = curve.map((point) => point.price);
-      const ys = curve.map((point) => point.totalNetGex);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const maxY = maxAbs(ys);
-      const xOf = (price: number) => pad.left + ((price - minX) / (maxX - minX || 1)) * plotW;
-      const yOf = (value: number) => pad.top + plotH / 2 - (value / maxY) * (plotH / 2 - 4);
-      const zeroY = yOf(0);
-      ctx.fillStyle = "rgba(14,203,129,0.10)";
-      ctx.fillRect(pad.left, pad.top, plotW, Math.max(0, zeroY - pad.top));
-      ctx.fillStyle = "rgba(246,70,93,0.10)";
-      ctx.fillRect(pad.left, zeroY, plotW, Math.max(0, pad.top + plotH - zeroY));
-
-      const xTicks = niceAxisTicks(minX, maxX, 6);
-      const yTicks = niceAxisTicks(-maxY, maxY, 5);
-      ctx.strokeStyle = COLORS.grid;
-      ctx.lineWidth = 1;
-      for (const tick of xTicks) {
-        const x = xOf(tick);
-        ctx.beginPath();
-        ctx.moveTo(x, pad.top);
-        ctx.lineTo(x, pad.top + plotH);
-        ctx.stroke();
-      }
-      ctx.font = "10px ui-monospace, SF Mono, Menlo, Consolas, monospace";
-      ctx.fillStyle = COLORS.muted;
-      ctx.textAlign = "right";
-      for (const tick of yTicks) {
-        const y = yOf(tick);
-        ctx.strokeStyle = tick === 0 ? "#5E6673" : COLORS.grid;
-        ctx.beginPath();
-        ctx.moveTo(pad.left, y);
-        ctx.lineTo(pad.left + plotW, y);
-        ctx.stroke();
-        ctx.fillText(formatAxisGex(tick), pad.left - 6, y + 3);
-      }
-      ctx.textAlign = "center";
-      for (const tick of xTicks) {
-        ctx.fillText(formatStrike(tick), xOf(tick), height - 8);
-      }
-      ctx.textAlign = "left";
-      ctx.strokeStyle = COLORS.axis;
-      ctx.beginPath();
-      ctx.moveTo(pad.left, pad.top);
-      ctx.lineTo(pad.left, pad.top + plotH);
-      ctx.lineTo(pad.left + plotW, pad.top + plotH);
-      ctx.stroke();
-
-      ctx.beginPath();
-      curve.forEach((point, index) => {
-        const x = xOf(point.price);
-        const y = yOf(point.totalNetGex);
-        if (index === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.strokeStyle = COLORS.ink;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      const markers = [
-        { id: "spot", price: bucket.spot, color: COLORS.spot, text: "Spot" },
-        ...(bucket.gammaFlip != null ? [{ id: "flip", price: bucket.gammaFlip, color: COLORS.flip, text: "Flip" }] : []),
-      ];
-      for (const marker of markers) {
-        const x = xOf(marker.price);
-        ctx.strokeStyle = marker.color;
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(x, pad.top);
-        ctx.lineTo(x, pad.top + plotH);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      const placed = placeCurveVlineLabels(
-        markers.map((marker) => ({ id: marker.id, x: xOf(marker.price), text: marker.text })),
-        { minGap: 40, baseY: 12, stagger: 12 },
-      );
-      ctx.font = "11px ui-monospace, SF Mono, Menlo, Consolas, monospace";
-      for (const label of placed) {
-        const marker = markers.find((item) => item.id === label.id);
-        ctx.fillStyle = marker?.color ?? COLORS.ink;
-        ctx.textAlign = label.align;
-        ctx.fillText(label.text, label.align === "right" ? label.x - 4 : label.x + 4, label.y);
-      }
-      ctx.textAlign = "left";
-      wrap.dataset.gexCurveLabels = placed.map((label) => `${label.id}:${label.align}:${Math.round(label.y)}`).join(",");
-      wrap.dataset.gexAxisX = "true";
-      wrap.dataset.gexAxisY = "true";
+      paintCurve(ctx, bucket, width, height, gexCanvasPalette(theme), wrap, hover);
     };
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, [bucket]);
+  }, [bucket, theme, hover]);
+
+  const onMove = (event: MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    const curve = bucket.cumulativeCurve;
+    if (!canvas || curve.length < 2) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const padLeft = 64;
+    const padRight = 14;
+    const plotW = Math.max(1, rect.width - padLeft - padRight);
+    const minX = Math.min(...curve.map((point) => point.price));
+    const maxX = Math.max(...curve.map((point) => point.price));
+    const price = minX + ((x - padLeft) / plotW) * (maxX - minX || 1);
+    let best = curve[0];
+    for (const point of curve) {
+      if (Math.abs(point.price - price) < Math.abs(best.price - price)) best = point;
+    }
+    setHover({ x, y, price: best.price, totalNetGex: best.totalNetGex });
+  };
 
   return (
     <div className="gex-chart-wrap" ref={wrapRef} data-gex-chart="curve">
-      <canvas ref={canvasRef} aria-label="Cumulative gamma curve" />
+      <canvas
+        ref={canvasRef}
+        aria-label="Cumulative gamma curve"
+        onMouseMove={onMove}
+        onMouseLeave={() => setHover(null)}
+      />
+      {hover ? (
+        <div className="gex-tooltip" data-gex-curve-tooltip="true" style={{ left: Math.min(hover.x + 12, 160), top: Math.max(8, hover.y - 12) }}>
+          <strong>Price {formatStrike(hover.price)}</strong>
+          <span>Net GEX {formatGexUsd(hover.totalNetGex)}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export function GexExpiryChart({ bucket }: { bucket: GexBucket }) {
+const EXPIRY_ROW_H = 24;
+
+export function GexExpiryChart({ bucket, scaleMode }: { bucket: GexBucket; scaleMode: GexScaleMode }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const theme = useGexTheme();
+  const [hover, setHover] = useState<{ x: number; y: number; row: GexExpiryRow } | null>(null);
+  const rows = bucket.byExpiry;
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
     if (!canvas || !wrap) return;
     const draw = () => {
+      const colors = gexCanvasPalette(theme);
       const rect = wrap.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       const width = Math.max(220, Math.floor(rect.width));
-      const height = Math.max(220, Math.floor(rect.height));
+      const pad = { top: 40, right: 12, bottom: 12, left: 78 };
+      const contentH = pad.top + Math.max(rows.length, 1) * EXPIRY_ROW_H + pad.bottom;
+      const height = Math.max(Math.floor(rect.height), contentH);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -425,60 +574,120 @@ export function GexExpiryChart({ bucket }: { bucket: GexBucket }) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = COLORS.bg;
+      ctx.fillStyle = colors.bg;
       ctx.fillRect(0, 0, width, height);
-      const rows = bucket.byExpiry;
-      if (rows.length === 0) return;
-      const pad = { top: 16, right: 12, bottom: 36, left: 58 };
+      const sorted = [...rows].sort((a, b) => a.dte - b.dte || a.expiry.localeCompare(b.expiry));
+      if (sorted.length === 0) return;
       const plotW = width - pad.left - pad.right;
-      const plotH = height - pad.top - pad.bottom;
-      const maxY = maxAbs(rows.map((row) => row.netGex));
-      const yOf = (value: number) => pad.top + plotH / 2 - (value / maxY) * (plotH / 2 - 4);
-      const yTicks = niceAxisTicks(-maxY, maxY, 5);
+      const plotH = sorted.length * EXPIRY_ROW_H;
+      const zeroX = pad.left;
+      const scale = maxAbs(sorted.map((row) => row.netGex));
+      const xTicks = gexMagnitudeTicks(scale, scaleMode, plotW);
+
       ctx.font = "10px ui-monospace, SF Mono, Menlo, Consolas, monospace";
-      ctx.textAlign = "right";
-      for (const tick of yTicks) {
-        const y = yOf(tick);
-        ctx.strokeStyle = tick === 0 ? "#5E6673" : COLORS.grid;
-        ctx.beginPath();
-        ctx.moveTo(pad.left, y);
-        ctx.lineTo(pad.left + plotW, y);
-        ctx.stroke();
-        ctx.fillStyle = COLORS.muted;
-        ctx.fillText(formatAxisGex(tick), pad.left - 6, y + 3);
+      ctx.fillStyle = colors.muted;
+      ctx.textAlign = "left";
+      ctx.fillText("Expiry / DTE", 8, 12);
+      ctx.textAlign = "center";
+      ctx.fillText(scaleMode === "log" ? "|Net GEX| (Log)" : "|Net GEX| (Linear)", pad.left + plotW / 2, 12);
+      for (const tick of xTicks) {
+        const x = zeroX + mapGexMagnitude(tick, scale, scaleMode) * Math.max(0, plotW - 4);
+        const label = formatAxisGexMagnitude(tick);
+        const labelW = ctx.measureText(label).width;
+        const clampedX = Math.min(Math.max(x, pad.left + labelW / 2), pad.left + plotW - labelW / 2);
+        ctx.fillText(label, clampedX, 26);
       }
-      ctx.strokeStyle = COLORS.axis;
+      ctx.textAlign = "left";
+
+      ctx.strokeStyle = colors.grid;
+      ctx.lineWidth = 1;
+      for (const tick of xTicks) {
+        const x = zeroX + mapGexMagnitude(tick, scale, scaleMode) * Math.max(0, plotW - 4);
+        ctx.beginPath();
+        ctx.moveTo(x, pad.top);
+        ctx.lineTo(x, pad.top + plotH);
+        ctx.stroke();
+      }
+
+      const rowYs: number[] = [];
+      sorted.forEach((row, index) => {
+        const y = pad.top + index * EXPIRY_ROW_H + EXPIRY_ROW_H / 2;
+        rowYs.push(y);
+        if (hover?.row.expiry === row.expiry) {
+          ctx.fillStyle = colors.hover;
+          ctx.fillRect(0, y - EXPIRY_ROW_H / 2, width, EXPIRY_ROW_H);
+        }
+        ctx.fillStyle = colors.muted;
+        ctx.textAlign = "right";
+        ctx.fillText(formatExpiryDteLabel(row.expiry, row.dte), pad.left - 6, y + 3);
+        const w = mapGexMagnitude(Math.abs(row.netGex), scale, scaleMode) * Math.max(0, plotW - 4);
+        ctx.fillStyle = row.netGex >= 0 ? colors.posFill : colors.negFill;
+        ctx.fillRect(zeroX, y - 7, w, 14);
+      });
+
+      ctx.strokeStyle = colors.baseline;
+      ctx.beginPath();
+      ctx.moveTo(zeroX, pad.top);
+      ctx.lineTo(zeroX, pad.top + plotH);
+      ctx.stroke();
+      ctx.strokeStyle = colors.axis;
       ctx.beginPath();
       ctx.moveTo(pad.left, pad.top);
-      ctx.lineTo(pad.left, pad.top + plotH);
-      ctx.lineTo(pad.left + plotW, pad.top + plotH);
+      ctx.lineTo(pad.left + plotW, pad.top);
       ctx.stroke();
-      const slot = plotW / rows.length;
-      rows.forEach((row, index) => {
-        const x = pad.left + slot * index + slot * 0.2;
-        const barW = slot * 0.6;
-        const y = yOf(row.netGex);
-        const zero = yOf(0);
-        ctx.fillStyle = row.netGex >= 0 ? "rgba(14,203,129,0.88)" : "rgba(246,70,93,0.88)";
-        ctx.fillRect(x, Math.min(y, zero), barW, Math.max(2, Math.abs(zero - y)));
-        ctx.fillStyle = COLORS.muted;
-        ctx.textAlign = "center";
-        ctx.fillText(row.expiry.slice(5), x + barW / 2, height - 16);
-        ctx.fillText(`${row.dte}D`, x + barW / 2, height - 6);
-      });
-      ctx.textAlign = "left";
+
       wrap.dataset.gexAxisX = "true";
       wrap.dataset.gexAxisY = "true";
+      wrap.dataset.gexScale = scaleMode;
+      wrap.dataset.gexZeroX = String(Math.round(zeroX));
+      wrap.dataset.gexPlotLeft = String(Math.round(pad.left));
+      wrap.dataset.gexAxisTicks = xTicks.map((tick) => formatAxisGexMagnitude(tick)).join("|");
+      wrap.dataset.gexExpiryLabels = sorted.map((row) => formatExpiryDteLabel(row.expiry, row.dte)).join("|");
+      wrap.dataset.gexRowYs = rowYs.map((y) => String(Math.round(y))).join(",");
+      wrap.dataset.gexAxisXTitle = scaleMode === "log" ? "|Net GEX| (Log)" : "|Net GEX| (Linear)";
+      wrap.dataset.gexAxisYTitle = "Expiry / DTE";
+      wrap.dataset.gexCanvasBg = colors.bg;
     };
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, [bucket]);
+  }, [bucket, hover, rows, scaleMode, theme]);
+
+  const onMove = (event: MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas || rows.length === 0) return;
+    const rect = canvas.getBoundingClientRect();
+    const y = event.clientY - rect.top;
+    const sorted = [...rows].sort((a, b) => a.dte - b.dte || a.expiry.localeCompare(b.expiry));
+    const index = Math.floor((y - 40) / EXPIRY_ROW_H);
+    const row = sorted[index];
+    if (!row) {
+      setHover(null);
+      return;
+    }
+    setHover({ x: event.clientX - rect.left, y, row });
+  };
 
   return (
-    <div className="gex-chart-wrap" ref={wrapRef} data-gex-chart="expiry">
-      <canvas ref={canvasRef} aria-label="GEX by expiry" />
+    <div className="gex-chart-wrap gex-expiry-chart" ref={wrapRef} data-gex-chart="expiry">
+      <canvas
+        ref={canvasRef}
+        aria-label="GEX by expiry"
+        onMouseMove={onMove}
+        onMouseLeave={() => setHover(null)}
+      />
+      {hover ? (
+        <div className="gex-tooltip" data-gex-expiry-tooltip="true" style={{ left: Math.min(hover.x + 12, 140), top: Math.max(8, hover.y - 12) }}>
+          <strong>{formatExpiryDteLabel(hover.row.expiry, hover.row.dte)}</strong>
+          <span>Expiry {hover.row.expiry}</span>
+          <span>DTE {hover.row.dte}</span>
+          <span>Net GEX {formatGexUsd(hover.row.netGex)}</span>
+          <span>Call GEX {formatGexUsd(hover.row.callGex)}</span>
+          <span>Put GEX {formatGexUsd(hover.row.putGex)}</span>
+          <span>{hover.row.sharePct.toFixed(1)}% of gross gamma</span>
+        </div>
+      ) : null}
     </div>
   );
 }
